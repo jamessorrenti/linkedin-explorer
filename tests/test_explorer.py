@@ -139,6 +139,31 @@ class ConnectionTests(Base):
         self.assertEqual(cli.run(root, out, dry_run=True, log=lambda s: None), 0)
         self.assertFalse(os.path.exists(out))
 
+    def test_inbox_picks_newest_and_ignores_other_files(self):
+        inbox = os.path.join(self.tmp, "inbox")
+        old = make_export(os.path.join(inbox, "Basic_old"))
+        new = make_export(os.path.join(inbox, "Complete_new"))
+        open(os.path.join(inbox, "notes.txt"), "w").close()
+        os.utime(old, (1, 1))
+        self.assertEqual(cli.latest_export(inbox), new)
+        self.assertIsNone(cli.latest_export(os.path.join(self.tmp, "missing")))
+
+    def test_config_roundtrip_and_lite_file(self):
+        os.environ["LINKEDIN_EXPLORER_CONFIG"] = os.path.join(self.tmp, "cfg.json")
+        self.addCleanup(os.environ.pop, "LINKEDIN_EXPLORER_CONFIG", None)
+        cli.save_config({"inbox": "/a", "out": "/b"})
+        cli.save_config({"inbox": "/c"})
+        self.assertEqual(cli.load_config(), {"inbox": "/c", "out": "/b"})
+        root = make_export(os.path.join(self.tmp, "x"))
+        out = os.path.join(self.tmp, "out")
+        cli.run(root, out, log=lambda s: None, as_of=date(2026, 10, 3))
+        with open(os.path.join(out, "people_lite.csv"), encoding="utf-8") as fh:
+            header = fh.readline().strip()
+        self.assertEqual(header, ",".join(cli.LITE_COLUMNS))
+        self.assertNotIn("email", header)
+        lite = read_table(os.path.join(out, "people_lite.csv"), ["linkedin_url", "status"])
+        self.assertTrue(all(r["linkedin_url"] for r in lite))  # anonymous rows are left out
+
     def test_missing_export(self):
         self.assertEqual(cli.run(os.path.join(self.tmp, "nope"), self.tmp, log=lambda s: None), 1)
 

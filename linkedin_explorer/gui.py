@@ -23,8 +23,9 @@ def main() -> int:
     root.columnconfigure(1, weight=1)
     root.rowconfigure(5, weight=1)
 
-    export_var = tk.StringVar()
-    out_var = tk.StringVar(value=os.path.join(os.path.expanduser("~"), "linkedin-output"))
+    cfg = cli.load_config()
+    export_var = tk.StringVar(value=(cli.latest_export(cfg["inbox"]) or "") if cfg.get("inbox") else "")
+    out_var = tk.StringVar(value=cfg.get("out") or os.path.join(os.path.expanduser("~"), "linkedin-output"))
     what_var = tk.StringVar(value="all")
     dry_var = tk.BooleanVar(value=False)
     messages = queue.Queue()

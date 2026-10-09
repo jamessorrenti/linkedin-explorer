@@ -33,6 +33,21 @@ python3 -m linkedin_explorer --gui
 
 Options: `--only connections|posts`, `--dry-run` (write nothing), `--as-of YYYY-MM-DD` (export date; by default read from a folder name like `…_10-03-2026`, else from file dates).
 
+## A drop folder (no automatic pulling)
+
+The tool only reads the path you give it. It never scans Downloads or anywhere else. To skip typing paths, pick one local folder, outside any synced or git-tracked location, and drop each export into it:
+
+```bash
+python3 -m linkedin_explorer --set-defaults --inbox ~/path/to/linkedin-exports --out ~/path/to/linkedin-people
+```
+
+After that, `python3 -m linkedin_explorer` finds the newest export directly inside the inbox, shows you which one, and asks before running. The choice is saved in `~/.linkedin-explorer.json`. The window pre-fills the same way.
+
+## Two output files
+
+- `people.csv`: everything above, for your own use. Keep it local.
+- `people_lite.csv`: only the profile URL, status and dates, with no names, emails or employers, and without anonymous rows. This is the one to paste or import into a shared sheet.
+
 ## Basic or Complete
 
 Both work. A **Basic** export has Connections and Invitations, so you get `people.csv`. A **Complete** export adds Shares (the Markdown posts) and Member Follows (the `you_follow` column, matched on full name only because that file has no profile URLs; left blank when a name is not unique). If a later Basic export follows a Complete one, existing `you_follow` values are kept.
