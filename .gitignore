@@ -1,7 +1,6 @@
 # Never commit LinkedIn exports or anything generated from them
 *.zip
 *.csv
-*.md.generated
 out/
 output/
 exports/
@@ -9,5 +8,4 @@ Basic_LinkedInData*/
 Complete_LinkedInData*/
 __pycache__/
 .DS_Store
-# fixtures are synthetic and allowed
-!tests/fixtures/*.csv
+linkedin-output/
