@@ -16,6 +16,8 @@ CONNECTIONS = (
     "Ada,Example,https://www.linkedin.com/in/ada-example,,Acme,Engineer,03 Oct 2026\n"
     "Bob,Sample,https://www.linkedin.com/in/bob-sample/?x=1,bob@example.test,Globex,Admin,01 Sep 2026\n"
     "No,Url,,,,,15 Aug 2026\n"
+    ",,,,Hidden Co,Dev,14 Aug 2026\n"
+    ",,,,Other Co,Ops,13 Aug 2026\n"
 )
 INVITATIONS = (
     "From,To,Sent At,Message,Direction,inviterProfileUrl,inviteeProfileUrl\n"
@@ -64,7 +66,7 @@ class ConnectionTests(Base):
     def test_header_after_notes(self):
         root = make_export(os.path.join(self.tmp, "Basic_LinkedInDataExport_10-03-2026"))
         rows = read_table(os.path.join(root, "Connections.csv"), ["First Name", "URL"])
-        self.assertEqual(len(rows), 3)
+        self.assertEqual(len(rows), 5)
 
     def test_statuses_and_dates(self):
         root = make_export(os.path.join(self.tmp, "Basic_LinkedInDataExport_10-03-2026"))
@@ -81,7 +83,17 @@ class ConnectionTests(Base):
         self.assertEqual(cy["days_since_invite"], "2")
         self.assertEqual(by["https://www.linkedin.com/in/di-incoming"]["status"], "invite_received")
         self.assertEqual(by["No"]["linkedin_url"], "")  # kept, matched by name
-        self.assertEqual(summary["connected"], 3)
+        self.assertEqual(summary["connected"], 5)  # two anonymous rows stay distinct
+
+    def test_follows_from_complete_export(self):
+        root = make_export(os.path.join(self.tmp, "Complete_LinkedInDataExport_10-03-2026"))
+        with open(os.path.join(root, "Member_Follows_1.csv"), "w", encoding="utf-8") as f:
+            f.write("Date,Status,FullName\n2026-01-01,Active,Ada Example\n2026-01-02,Active,Nobody Here\n")
+        rows, _, notes = connections.build_people(Export(root), date(2026, 10, 3))
+        by = {r["first_name"]: r for r in rows}
+        self.assertEqual(by["Ada"]["you_follow"], "yes")
+        self.assertEqual(by["Bob"].get("you_follow", ""), "")
+        self.assertTrue(any("Member follows" in n for n in notes))
 
     def test_snapshot_merge(self):
         root = make_export(os.path.join(self.tmp, "Basic_LinkedInDataExport_10-03-2026"))

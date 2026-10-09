@@ -33,12 +33,17 @@ python3 -m linkedin_explorer --gui
 
 Options: `--only connections|posts`, `--dry-run` (write nothing), `--as-of YYYY-MM-DD` (export date; by default read from a folder name like `…_10-03-2026`, else from file dates).
 
+## Basic or Complete
+
+Both work. A **Basic** export has Connections and Invitations, so you get `people.csv`. A **Complete** export adds Shares (the Markdown posts) and Member Follows (the `you_follow` column, matched on full name only because that file has no profile URLs; left blank when a name is not unique). If a later Basic export follows a Complete one, existing `you_follow` values are kept.
+
 ## What `people.csv` holds
 
 | Column | Meaning |
 |---|---|
 | `linkedin_url` | `https://www.linkedin.com/in/…` (blank if LinkedIn gave none; then the row is matched by name) |
 | `first_name`, `last_name`, `company`, `position`, `email` | from Connections.csv where present |
+| `you_follow` | `yes` when you follow them (Complete exports only) |
 | `status` | see below |
 | `connected_on` | date you connected |
 | `invite_sent_on`, `invites_sent` | latest invitation you sent to them, and how many |
