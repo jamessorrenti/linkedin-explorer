@@ -127,7 +127,13 @@ class ConnectionTests(Base):
         with open(os.path.join(out, "posts", posts[0]), encoding="utf-8") as fh:
             body = fh.read()
         self.assertIn("https://example.test/video", body)
-        self.assertIn("*Word count: 4*", body)
+        self.assertTrue(body.startswith("---\ndate: 2026-05-13 19:56:00\n"), body)
+        self.assertIn('linkedin_url: "https://www.linkedin.com/feed/update/1"', body)
+        self.assertIn('shared_url: "https://example.test/a"', body)
+        self.assertIn('visibility: "MEMBER_NETWORK"', body)
+        self.assertIn("hashtags: []", body)
+        self.assertIn('media: ["https://example.test/video"]', body)
+        self.assertIn("word_count: 4\n---\n\nFirst line\nSecond line\n", body)
         # re-run is safe
         lines2 = []
         self.assertEqual(cli.run(zpath, out, log=lines2.append, as_of=date(2026, 10, 3)), 0)

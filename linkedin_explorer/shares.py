@@ -1,6 +1,7 @@
 """Shares (posts) to Markdown: one file per post, safe to re-run."""
 from __future__ import annotations
 
+import json
 import os
 import re
 from datetime import datetime, timedelta
@@ -48,16 +49,30 @@ def parse_media_date(text: str) -> Optional[datetime]:
         return None
 
 
-def build_markdown(share_link: str, commentary: str, shared_url: str, media_urls: List[str]) -> str:
-    lines = ["> [View on LinkedIn](%s)" % share_link]
+def extract_hashtags(text: str) -> List[str]:
+    """Unique hashtags (without the #), in order of first appearance."""
+    seen, out = set(), []  # type: Set[str], List[str]
+    for tag in re.findall(r"#(\w+)", text):
+        if tag.lower() not in seen:
+            seen.add(tag.lower())
+            out.append(tag)
+    return out
+
+
+def build_markdown(date: str, share_link: str, commentary: str, shared_url: str,
+                   media_urls: List[str], visibility: str = "") -> str:
+    """YAML front matter (JSON-quoted strings are valid YAML) followed by the post body."""
+    q = lambda v: json.dumps(str(v), ensure_ascii=False)
+    fm = ["---", "date: %s" % date, "linkedin_url: %s" % q(share_link)]
     if shared_url:
-        lines.append("> [Shared URL](%s)" % shared_url)
-    lines += ["", "---", ""]
-    lines.append(commentary if commentary else "*(Reshare — no commentary)*")
+        fm.append("shared_url: %s" % q(shared_url))
+    if visibility:
+        fm.append("visibility: %s" % q(visibility))
+    fm.append("hashtags: [%s]" % ", ".join(q(t) for t in extract_hashtags(commentary)))
     if media_urls:
-        lines += ["", "**Media:**"] + ["- %s" % u for u in media_urls]
-    lines += ["", "---", "*Word count: %d*" % len(commentary.split())]
-    return "\n".join(lines)
+        fm.append("media: [%s]" % ", ".join(q(u) for u in media_urls))
+    fm += ["word_count: %d" % len(commentary.split()), "---"]
+    return "\n".join(fm) + "\n\n" + (commentary or "*(Reshare — no commentary)*") + "\n"
 
 
 def _media_lookup(export: Export, share_times: List[Optional[datetime]],
@@ -114,7 +129,8 @@ def export_posts(export: Export, out_dir: str, dry_run: bool = False,
             result["skipped"] += 1
             continue
         with open(path, "w", encoding="utf-8") as f:
-            f.write(build_markdown(r.get("ShareLink", ""), commentary,
-                                   r.get("SharedUrl", ""), media.get(i, [])))
+            f.write(build_markdown(r.get("Date", "").strip(), r.get("ShareLink", ""), commentary,
+                                   r.get("SharedUrl", ""), media.get(i, []),
+                                   r.get("Visibility", "")))
         result["written"] += 1
     return result

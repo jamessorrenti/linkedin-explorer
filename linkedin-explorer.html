@@ -1,0 +1,1376 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LinkedIn Export Explorer</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #6b7385;
+    --line: #e2e5ec; --accent: #0a66c2; --accent-soft: #e6f0fa; --hover: #f0f3f8;
+    --warn: #8a5a00; --warn-bg: #fff4d6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171d; --panel: #1b1f27; --text: #e6e9ef; --muted: #98a1b3;
+      --line: #2c323d; --accent: #6cb2f2; --accent-soft: #1f3247; --hover: #232833;
+      --warn: #f2c36b; --warn-bg: #3a2f14;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    display: flex; flex-direction: column;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line);
+  }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  header #status { margin-right: auto; }
+  header #status.err { color: var(--warn); }
+  button, select, input[type=search] {
+    font: inherit; color: var(--text); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px;
+  }
+  button { cursor: pointer; }
+  button:hover:not(:disabled) { background: var(--hover); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  /* Drop zone */
+  #drop {
+    flex: 1; align-items: center; justify-content: center; padding: 24px;
+  }
+  #drop .box {
+    max-width: 520px; width: 100%; text-align: center; padding: 48px 28px;
+    border: 2px dashed var(--line); border-radius: 14px; background: var(--panel);
+    transition: border-color .15s, background .15s;
+  }
+  body.dragging #drop .box { border-color: var(--accent); background: var(--accent-soft); }
+  #drop h2 { margin: 0 0 8px; font-size: 20px; }
+  #drop p { margin: 6px 0; color: var(--muted); }
+  #drop code { background: var(--hover); padding: 1px 5px; border-radius: 4px; }
+  #msg { margin-top: 14px; padding: 8px 12px; border-radius: 6px; background: var(--warn-bg);
+         color: var(--warn); text-align: left; display: none; }
+
+  /* Views: drop -> files -> posts | table */
+  #drop, #app, #files, #tableView { display: none; min-height: 0; }
+  body[data-view="drop"] #drop { display: flex; }
+  body[data-view="files"] #files { display: block; }
+  body[data-view="table"] #tableView { display: flex; }
+  body[data-view="posts"] #app { display: grid; }
+
+  /* Post viewer */
+  #app { flex: 1; grid-template-columns: 360px 1fr; }
+  body.dragging:not([data-view="drop"])::after {
+    content: "Drop to open"; position: fixed; inset: 0; display: flex; align-items: center;
+    justify-content: center; font-size: 22px; background: color-mix(in srgb, var(--accent) 22%, transparent);
+    pointer-events: none; z-index: 10;
+  }
+  aside { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--panel); }
+  .filters { padding: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; border-bottom: 1px solid var(--line); }
+  .filters input[type=search] { grid-column: 1 / -1; width: 100%; }
+  .filters select { width: 100%; min-width: 0; }
+  .filters label { grid-column: 1 / -1; color: var(--muted); font-size: 13px; display: flex; gap: 6px; align-items: center; }
+  .count { padding: 6px 12px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; }
+  .count button { padding: 0 8px; font-size: 12px; }
+  #list { overflow-y: auto; flex: 1; margin: 0; padding: 0; list-style: none; }
+  #list li { padding: 9px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  #list li:hover { background: var(--hover); }
+  #list li.sel { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+  #list .d { font-size: 12px; color: var(--muted); display: flex; gap: 8px; }
+  #list .t { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
+  #list .t.empty { font-style: italic; color: var(--muted); }
+  .tag { font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--hover); color: var(--muted); border: 1px solid var(--line); }
+
+  main { overflow-y: auto; min-height: 0; padding: 20px 28px 40px; }
+  .nav { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
+  .nav .pos { color: var(--muted); font-size: 13px; margin-right: auto; }
+  article { max-width: 760px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px 24px; }
+  article .meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 13px; margin-bottom: 14px; }
+  article .body { white-space: pre-wrap; word-wrap: break-word; }
+  article .body.empty { color: var(--muted); font-style: italic; }
+  article a { color: var(--accent); }
+  .hash { color: var(--accent); cursor: pointer; }
+  .hash:hover { text-decoration: underline; }
+  .media { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; }
+  .media ul { margin: 6px 0 0; padding-left: 18px; word-break: break-all; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+  .kbd { color: var(--muted); font-size: 12px; margin-top: 14px; }
+  kbd { border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; font-size: 11px; }
+  .nomatch { color: var(--muted); padding: 40px 0; text-align: center; }
+
+  /* File explorer */
+  #files { flex: 1; overflow-y: auto; padding: 20px 28px 48px; }
+  #files .wrap { max-width: 980px; margin: 0 auto; }
+  #files h2 { font-size: 15px; margin: 24px 0 8px; }
+  #files h2 small { color: var(--muted); font-weight: 400; margin-left: 6px; }
+  #files .top { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  #files .top .sum { color: var(--muted); margin-right: auto; }
+  .flist { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .frow { display: flex; gap: 12px; align-items: center; padding: 9px 14px; border-bottom: 1px solid var(--line); }
+  .frow:last-child { border-bottom: 0; }
+  .frow .nm { flex: 1; min-width: 0; }
+  .frow .nm b { font-weight: 500; word-break: break-all; }
+  .frow .nm .ds { color: var(--muted); font-size: 12px; }
+  .frow .sz { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .frow .bt { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .frow.ready { background: var(--accent-soft); }
+  .note { padding: 12px 14px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); }
+  .privacy { color: var(--muted); font-size: 12px; margin-top: 24px; }
+
+  /* Rich media gallery + dialog */
+  #mediaView { flex: 1; overflow-y: auto; padding: 20px 28px 48px; }
+  #mediaView .wrap { max-width: 1100px; margin: 0 auto; }
+  #mediaView .top { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+  #mediaView .top .sum { color: var(--muted); margin-right: auto; }
+  .mgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
+  .mcard { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
+  .mcard .th { height: 170px; background: var(--hover); display: flex; align-items: center; justify-content: center; cursor: zoom-in; }
+  .mcard .th img, .mcard .th video { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .mcard .in { padding: 10px 12px; font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; flex: 1; }
+  .mcard .in b { color: var(--text); font-weight: 500; word-break: break-all; font-size: 13px; }
+  .mcard .st { color: var(--text); }
+  .mcard .st.ok { color: var(--accent); }
+  .mcard .bt { display: flex; gap: 6px; flex-wrap: wrap; margin-top: auto; padding-top: 6px; }
+  .mcard .bt button { padding: 2px 8px; font-size: 12px; }
+  #dlg { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 20; display: flex; align-items: center; justify-content: center; padding: 16px; }
+  #dlg .box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; width: min(960px, 100%); max-height: 88vh; display: flex; flex-direction: column; }
+  #dlg .hd { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  #dlg .hd strong { margin-right: auto; }
+  #dlg .bd { padding: 14px 16px; overflow-y: auto; }
+  #dlg .pl { list-style: none; margin: 8px 0 0; padding: 0; }
+  #dlg .pl li { padding: 8px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  #dlg .pl li:hover { background: var(--hover); }
+  #dlg .pl .d { font-size: 12px; color: var(--muted); }
+  .mcard.on { outline: 2px solid var(--accent); }
+  figure.pm { margin: 16px 0 0; }
+  figure.pm img, figure.pm video { max-width: 100%; border-radius: 8px; border: 1px solid var(--line); }
+  figure.pm figcaption { font-size: 12px; color: var(--muted); margin-top: 4px; display: flex; gap: 8px; align-items: center; }
+  figure.pm figcaption button { padding: 0 8px; font-size: 12px; }
+  body[data-view="media"] #mediaView { display: block; }
+  #mediaView { display: none; }
+
+  /* Table preview */
+  #tableView { flex: 1; flex-direction: column; }
+  .tbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .tbar .info { color: var(--muted); font-size: 13px; margin-right: auto; }
+  .tbar input[type=search] { min-width: 220px; }
+  .tbar input[type=date] { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+  [hidden] { display: none !important; }
+  .tnote { padding: 8px 16px; font-size: 12px; color: var(--muted); background: var(--panel); border-bottom: 1px solid var(--line); white-space: pre-wrap; max-height: 5.5em; overflow: auto; }
+  .tnote[hidden] { display: none; }
+  .twrap { flex: 1; overflow: auto; }
+  .more { position: sticky; left: 0; padding: 12px 16px; display: flex; gap: 10px; align-items: center; color: var(--muted); font-size: 13px; }
+  table { border-collapse: collapse; font-size: 13px; width: max-content; min-width: 100%; }
+  th, td { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--line); max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  th.sortable { cursor: pointer; user-select: none; }
+  th.sortable:hover { color: var(--accent); }
+  th .arr { color: var(--accent); margin-left: 4px; }
+  td.anon { color: var(--muted); font-style: italic; }
+  th { position: sticky; top: 0; background: var(--panel); border-bottom: 2px solid var(--line); z-index: 1; }
+  tr:hover td { background: var(--hover); }
+  table.kv { width: 100%; max-width: 900px; margin: 16px; min-width: 0; background: var(--panel); border: 1px solid var(--line); }
+  table.kv td { white-space: pre-wrap; word-break: break-word; max-width: none; vertical-align: top; }
+  table.kv td.k { width: 30%; color: var(--muted); font-weight: 600; }
+  .frow.empty { opacity: .6; }
+  .tag.empty { margin-left: 6px; }
+
+  @media (max-width: 800px) {
+    #files { padding: 14px; }
+    .frow { flex-wrap: wrap; }
+    #app { grid-template-columns: 1fr; grid-template-rows: 42vh 1fr; }
+    aside { border-right: 0; border-bottom: 1px solid var(--line); }
+    main { padding: 14px; }
+  }
+</style>
+</head>
+<body data-view="drop">
+
+<header>
+  <h1>LinkedIn Export Explorer</h1>
+  <button id="btnFiles" hidden>← Files</button>
+  <span id="status" role="status" style="font-size:13px;color:var(--muted)"></span>
+  <button id="btnZip" class="primary" hidden title="Download every post as a .md file in one zip">Download all as .zip</button>
+  <button id="btnLoad">Open files…</button>
+  <input id="file" type="file" accept=".csv,.zip" multiple hidden>
+</header>
+
+<section id="drop">
+  <div class="box">
+    <h2>Drop your LinkedIn export here</h2>
+    <p>Drag in the export <code>.zip</code> exactly as LinkedIn sent it,<br>or the unzipped folder, or individual CSV files.</p>
+    <p>You'll get a list of everything inside, and can open what's useful.<br>Photos and videos from LinkedIn's Rich media page can be added too.</p>
+    <p>Everything is read in your browser. Nothing is uploaded.</p>
+    <p><button id="btnPick" class="primary">Choose files…</button></p>
+    <div id="msg"></div>
+  </div>
+</section>
+
+<section id="files"><div class="wrap">
+  <div class="top"><span class="sum" id="fsum"></span><input id="fq" type="search" placeholder="Filter files" aria-label="Filter files"></div>
+  <div id="fbody"></div>
+  <p class="privacy">Everything stays in your browser. Files are only unpacked when you click them, except small CSVs, which are checked to flag empty ones.</p>
+</div></section>
+
+<section id="mediaView"><div class="wrap">
+  <div class="top"><span class="sum" id="msum"></span><button id="mAdd" class="primary">Add media…</button></div>
+  <div class="mgrid" id="mgrid"></div>
+  <p class="privacy">Photos and videos stay in your browser. They are matched by upload time (taken from the file name) to Rich_Media.csv, and attach to posts when that row is a post upload.</p>
+</div></section>
+<input id="mediaFile" type="file" accept="image/*,video/*,.heic,.heif" multiple hidden>
+<div id="dlg" hidden><div class="box"><div class="hd"><strong id="dlgTitle"></strong><button id="dlgClose">Close</button></div><div class="bd" id="dlgBody"></div></div></div>
+
+<section id="tableView">
+  <div class="tbar">
+    <strong id="tName"></strong><span class="info" id="tInfo"></span>
+    <select id="tStatus" hidden aria-label="Status"></select>
+    <label id="tAsOfWrap" hidden style="font-size:13px;color:var(--muted)">Export date <input id="tAsOf" type="date"></label>
+    <button id="tPrev" hidden title="Compare with an earlier people.csv to detect withdrawn invitations and disconnections">Add previous people.csv…</button>
+    <input id="tPrevFile" type="file" accept=".csv" hidden>
+    <input id="tq" type="search" placeholder="Search rows" aria-label="Search rows">
+    <button id="tLite" class="primary" hidden title="Profile URL, status and dates only: no names, emails or employers">Download people_lite.csv</button>
+    <button id="tDl">Download CSV</button>
+  </div>
+  <div class="tnote" id="tNote" hidden></div>
+  <div class="twrap"><table id="tbl"></table><div id="tMore" class="more" hidden></div></div>
+</section>
+
+<div id="app">
+  <aside>
+    <div class="filters">
+      <input id="q" type="search" placeholder="Search posts  ( / )" aria-label="Search posts">
+      <select id="year" aria-label="Year"></select>
+      <select id="tag" aria-label="Hashtag"></select>
+      <label><input id="noRe" type="checkbox"> Hide reshares with no commentary</label>
+    </div>
+    <div class="count"><span id="count"></span><button id="btnSort" title="Toggle sort order">Newest first</button></div>
+    <ul id="list" role="listbox" aria-label="Posts"></ul>
+  </aside>
+  <main id="main"></main>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+
+/* ---------- CSV parsing (RFC 4180: quoted fields, embedded newlines, "" escapes) ---------- */
+function parseRows(text) {
+  if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+  const rows = []; let row = [], field = "", inQ = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQ) {
+      if (c === '"') { if (text[i + 1] === '"') { field += '"'; i++; } else inQ = false; }
+      else field += c;
+    } else if (c === '"') inQ = true;
+    else if (c === ",") { row.push(field); field = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(field); field = "";
+      if (row.length > 1 || row[0] !== "") rows.push(row);
+      row = [];
+    } else field += c;
+  }
+  if (field !== "" || row.length) { row.push(field); rows.push(row); }
+  return rows;
+}
+
+function parseCSV(text) {
+  const rows = parseRows(text);
+  if (!rows.length) return { headers: [], rows: [] };
+  const headers = rows[0].map(h => h.trim());
+  return {
+    headers,
+    rows: rows.slice(1).map(r => Object.fromEntries(headers.map((h, i) => [h, r[i] ?? ""])))
+  };
+}
+
+/* ---------- Same cleanup rules as linkedin_to_markdown.py ---------- */
+function cleanCommentary(raw) {
+  if (!raw) return "";
+  let t = raw.replace(/"\n"/g, "\n").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  return t.replace(/^"+|"+$/g, "").trim();
+}
+
+function slugify(text, maxLen = 50) {
+  if (!text) return "untitled";
+  let slug = text.trim().split("\n")[0].toLowerCase()
+    .replace(/[^\p{L}\p{N}_\s-]/gu, "")
+    .replace(/[\s_]+/g, "-").replace(/^-+|-+$/g, "");
+  if (slug.length > maxLen) {
+    slug = slug.slice(0, maxLen);
+    const i = slug.lastIndexOf("-");
+    if (i > 0) slug = slug.slice(0, i);
+  }
+  return slug || "untitled";
+}
+
+function extractHashtags(text) {
+  const out = [], seen = new Set();
+  for (const m of text.matchAll(/#(\w+)/g)) {
+    if (!seen.has(m[1].toLowerCase())) { seen.add(m[1].toLowerCase()); out.push(m[1]); }
+  }
+  return out;
+}
+
+const MONTHS = ["january","february","march","april","may","june","july","august","september","october","november","december"];
+function parseShareDate(s) {            // "2026-01-02 03:04:05"
+  const m = /(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)/.exec(s || "");
+  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null;
+}
+function parseMediaDate(s) {            // "You uploaded a video on May 13, 2026 at 7:56 PM (GMT)"
+  const m = /on (\w+) (\d+), (\d{4}) at (\d+):(\d+) ([AP]M)/.exec(s || "");
+  if (!m) return null;
+  const mon = MONTHS.indexOf(m[1].toLowerCase());
+  if (mon < 0) return null;
+  let h = +m[4] % 12; if (m[6] === "PM") h += 12;
+  return Date.UTC(+m[3], mon, +m[2], h, +m[5]);
+}
+
+/* ---------- Build post objects from the parsed CSVs ---------- */
+function buildPosts(shares, media) {
+  const posts = shares.rows.map((r, idx) => {
+    const commentary = cleanCommentary(r.ShareCommentary);
+    return {
+      idx, date: r.Date, ts: parseShareDate(r.Date), link: r.ShareLink,
+      commentary, sharedUrl: r.SharedUrl || "", visibility: r.Visibility || "",
+      media: [], hashtags: extractHashtags(commentary),
+      words: commentary.split(/\s+/).filter(Boolean).length,
+    };
+  });
+
+  let matched = 0;
+  if (media) {
+    for (const m of media.rows) {
+      const mts = parseMediaDate(m["Date/Time"]);
+      if (mts === null) continue;
+      let best = null, bestDiff = Infinity;
+      for (const p of posts) {
+        if (p.ts === null) continue;
+        const d = Math.abs(p.ts - mts);
+        if (d < bestDiff) { bestDiff = d; best = p; }
+      }
+      if (best && bestDiff <= 2 * 60 * 1000 && m["Media Link"]) { best.media.push(m["Media Link"]); matched++; }
+    }
+  }
+
+  // Unique filenames, assigned in CSV order (matches the Python script)
+  const used = new Set();
+  for (const p of posts) {
+    const base = `${(p.date || "").slice(0, 10) || "undated"}-${slugify(p.commentary)}`;
+    let name = `${base}.md`, n = 2;
+    while (used.has(name)) name = `${base}-${n++}.md`;
+    used.add(name); p.filename = name;
+  }
+  return { posts, matched, mediaTotal: media ? media.rows.length : 0 };
+}
+
+function buildMarkdown(p) {
+  const q = v => JSON.stringify(String(v));
+  const fm = ["---", `date: ${p.date}`, `linkedin_url: ${q(p.link)}`];
+  if (p.sharedUrl) fm.push(`shared_url: ${q(p.sharedUrl)}`);
+  if (p.visibility) fm.push(`visibility: ${q(p.visibility)}`);
+  fm.push(`hashtags: [${p.hashtags.map(q).join(", ")}]`);
+  if (p.media.length) fm.push(`media: [${p.media.map(q).join(", ")}]`);
+  const files = p.files || [];
+  if (files.length) fm.push(`media_files: [${files.map(m => q("media/" + m.name)).join(", ")}]`);
+  fm.push(`word_count: ${p.words}`, "---");
+  const body = p.commentary || "*(Reshare — no commentary)*";
+  const embeds = files.map(m => m.video ? `[${m.name}](media/${encodeURI(m.name)})` : `![${m.name}](media/${encodeURI(m.name)})`);
+  return fm.join("\n") + "\n\n" + body + "\n" + (embeds.length ? "\n" + embeds.join("\n\n") + "\n" : "");
+}
+
+/* ---------- Minimal store-only ZIP writer (no dependencies) ---------- */
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t;
+})();
+function crc32(buf) { let c = 0xFFFFFFFF; for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function makeZip(files) {               // files: [{name, data: Uint8Array}]
+  const enc = new TextEncoder(), chunks = [], central = [];
+  let offset = 0;
+  const now = new Date();
+  const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+  const dosDate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  for (const f of files) {
+    const name = enc.encode(f.name), crc = crc32(f.data), size = f.data.length;
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
+    lh.setUint16(8, 0, true); lh.setUint16(10, dosTime, true); lh.setUint16(12, dosDate, true);
+    lh.setUint32(14, crc, true); lh.setUint32(18, size, true); lh.setUint32(22, size, true);
+    lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+    chunks.push(new Uint8Array(lh.buffer), name, f.data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true);
+    ch.setUint16(8, 0x0800, true); ch.setUint16(10, 0, true); ch.setUint16(12, dosTime, true);
+    ch.setUint16(14, dosDate, true); ch.setUint32(16, crc, true); ch.setUint32(20, size, true);
+    ch.setUint32(24, size, true); ch.setUint16(28, name.length, true); ch.setUint32(42, offset, true);
+    central.push(new Uint8Array(ch.buffer), name);
+    offset += 30 + name.length + size;
+  }
+  const cdSize = central.reduce((n, c) => n + c.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+  return new Blob([...chunks, ...central, new Uint8Array(end.buffer)], { type: "application/zip" });
+}
+
+function download(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+/* ---------- Minimal ZIP reader (central directory + native DecompressionStream) ---------- */
+async function readZipEntries(file) {
+  const tailLen = Math.min(file.size, 22 + 65535);
+  const tail = new DataView(await file.slice(file.size - tailLen).arrayBuffer());
+  let e = -1;
+  for (let i = tailLen - 22; i >= 0; i--) if (tail.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error("That doesn't look like a valid zip file.");
+  const count = tail.getUint16(e + 10, true), cdSize = tail.getUint32(e + 12, true), cdOff = tail.getUint32(e + 16, true);
+  if (count === 0xFFFF || cdOff === 0xFFFFFFFF) throw new Error("Zip64 archives aren't supported. Unzip it and drop the folder instead.");
+  const cd = new DataView(await file.slice(cdOff, cdOff + cdSize).arrayBuffer());
+  const dec = new TextDecoder(), entries = [];
+  for (let p = 0, n = 0; n < count && p + 46 <= cd.byteLength; n++) {
+    if (cd.getUint32(p, true) !== 0x02014b50) break;
+    const flags = cd.getUint16(p + 8, true), method = cd.getUint16(p + 10, true);
+    const csize = cd.getUint32(p + 20, true), usize = cd.getUint32(p + 24, true);
+    const nameLen = cd.getUint16(p + 28, true), extraLen = cd.getUint16(p + 30, true), commentLen = cd.getUint16(p + 32, true);
+    const off = cd.getUint32(p + 42, true);
+    const name = dec.decode(new Uint8Array(cd.buffer, p + 46, nameLen));
+    if (!name.endsWith("/")) entries.push({ path: name, flags, method, csize, usize, off });
+    p += 46 + nameLen + extraLen + commentLen;
+  }
+  return entries;
+}
+
+async function zipEntryBytes(file, ent) {
+  if (ent.flags & 1) throw new Error(`${ent.path} is password-protected.`);
+  const lh = new DataView(await file.slice(ent.off, ent.off + 30).arrayBuffer());
+  const start = ent.off + 30 + lh.getUint16(26, true) + lh.getUint16(28, true);
+  const raw = file.slice(start, start + ent.csize);
+  if (ent.method === 0) return raw;
+  if (ent.method !== 8) throw new Error(`${ent.path} uses an unsupported compression method (${ent.method}).`);
+  if (typeof DecompressionStream === "undefined") throw new Error("This browser can't unzip files (needs Chrome 80+, Safari 16.4+ or Firefox 113+). Unzip it first and drop the folder.");
+  return new Response(raw.stream().pipeThrough(new DecompressionStream("deflate-raw"))).blob();
+}
+
+// A file in the export, wherever it came from: {name, path, size, file?, blob(), text()}. Nothing is read until asked.
+function itemFromFile(file, path) {
+  return { name: file.name, path: path || file.name, size: file.size, file, blob: async () => file, text: () => file.text() };
+}
+
+// Replaces each dropped .zip with one item per file inside it (lazily decompressed).
+async function expandZips(items, prefix = "", depth = 0) {
+  const out = [];
+  for (const it of items) {
+    if (!/\.zip$/i.test(it.name) || !it.file) { out.push(it); continue; }
+    const entries = await readZipEntries(it.file);
+    for (const ent of entries) {
+      const base = ent.path.split("/").pop();
+      if (base.startsWith(".") || ent.path.startsWith("__MACOSX/")) continue;
+      const item = {
+        name: base, path: prefix + ent.path, size: ent.usize,
+        blob: () => zipEntryBytes(it.file, ent),
+        text: async () => (await zipEntryBytes(it.file, ent)).text(),
+      };
+      if (/\.zip$/i.test(base) && depth < 1 && ent.usize < 2e9) {
+        const inner = itemFromFile(new File([await item.blob()], base), item.path);
+        out.push(...await expandZips([inner], item.path + "/", depth + 1));
+      } else out.push(item);
+    }
+  }
+  return out;
+}
+
+/* ---------- File intake: dropped files, folders, or the picker ---------- */
+// Must run synchronously inside the drop event: the DataTransfer is emptied once the handler yields.
+function snapshotDrop(dt) {
+  const entries = [];
+  const items = dt.items || [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const entry = it.kind === "file" && it.webkitGetAsEntry ? it.webkitGetAsEntry() : null;
+    if (entry) entries.push(entry);
+  }
+  return { entries, files: Array.from(dt.files || []) };
+}
+
+async function filesFromSnapshot(snap) {
+  const out = [];
+  const walk = async entry => {
+    if (entry.isFile) {
+      const file = await new Promise((res, rej) => entry.file(res, rej));
+      out.push(itemFromFile(file, (entry.fullPath || file.name).replace(/^\//, "")));
+    } else if (entry.isDirectory) {
+      const reader = entry.createReader();
+      for (;;) {
+        const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+        if (!batch.length) break;
+        for (const e of batch) await walk(e);
+      }
+    }
+  };
+  try { for (const e of snap.entries) await walk(e); }
+  catch (err) { console.error("Folder read failed, falling back to dropped files", err); }
+  return out.length ? out : snap.files.filter(f => f.size > 0 || /\.(csv|zip)$/i.test(f.name)).map(f => itemFromFile(f));
+}
+
+/* ---------- What each file is, and what can be done with it ---------- */
+const DESCRIPTIONS = {
+  "shares": "Your posts", "rich_media": "Media you uploaded (its links attach to your posts)",
+  "connections": "People you're connected to", "invitations": "Connection invitations sent and received",
+  "comments": "Comments you've made", "reactions": "Reactions you've given",
+  "positions": "Jobs on your profile", "education": "Schools on your profile", "skills": "Skills on your profile",
+  "people": "A previous snapshot from this tool (used for history when building People)", "profile": "Your profile details", "profile summary": "Your profile summary",
+  "member_follows": "Accounts you follow", "company follows": "Companies you follow",
+  "logins": "Login history", "certifications": "Certifications on your profile",
+};
+function kindOf(it) {
+  if (!/\.csv$/i.test(it.name)) return "other";
+  if (/^shares.*\.csv$/i.test(it.name)) return "shares";
+  if (/^rich_media.*\.csv$/i.test(it.name)) return "media";
+  return "csv";
+}
+function describe(it) { return DESCRIPTIONS[it.name.replace(/\.csv$/i, "").replace(/_\d+$/, "").toLowerCase()] || ""; }
+function fmtSize(n) { return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB` : `${(n / 1048576).toFixed(1)} MB`; }
+
+async function loadFiles(items) {
+  const hadZip = items.some(f => /\.zip$/i.test(f.name));
+  if (hadZip) setStatus("Opening zip…");
+  const rawNames = items.map(i => i.path);
+  try { items = await expandZips(items); }
+  catch (err) { reportError(err); return; }
+  const mediaItems = items.filter(isMediaItem);
+  items = items.filter(i => !isMediaItem(i));
+  if (mediaItems.length) {
+    const n = await addMedia(mediaItems);
+    if (!items.length) {                       // only photos/videos dropped: add them to the tray
+      await mediaChanged(`Added ${n} media file${n === 1 ? "" : "s"}.`);
+      if (document.body.dataset.view === "drop" || !state.items.length) await showMedia();
+      return;
+    }
+  }
+  if (!items.length) {
+    showMsg(hadZip ? "That zip is empty." : "Couldn't read anything from that drop. Try \"Choose files…\" and select the export .zip.", true);
+    return;
+  }
+  state.sourceNames = rawNames; state.asOf = null; state.prevPeople = null;
+  state.posts = []; state.mediaRows = null; state.media.forEach(m => { m.row = undefined; });
+  state.items = items.sort((a, b) => a.path.localeCompare(b.path));
+  scanEmpties();
+  // A couple of loose CSVs (e.g. just Shares.csv): skip the list and open the posts if they are Shares.
+  if (items.length <= 2 && items.every(i => kindOf(i) !== "other") && await openPosts(null)) return;
+  showFiles();
+}
+
+// Parses the Shares CSV (a given item, or found by its columns) and its Rich_Media companion into posts.
+async function buildFromItems(sharesItem) {
+  const items = state.items;
+  let shares = null, media = null, shareName = "";
+  const scan = async list => {
+    for (const f of list) {
+      if (shares && media) return;
+      let parsed;
+      try { parsed = parseCSV(await f.text()); } catch (e) { continue; }
+      const h = new Set(parsed.headers);
+      if (!shares && ["Date", "ShareLink", "ShareCommentary"].every(c => h.has(c))) { shares = parsed; shareName = f.name; }
+      else if (!media && h.has("Date/Time") && h.has("Media Link")) media = parsed;
+    }
+  };
+  const csvs = items.filter(i => kindOf(i) !== "other");
+  if (sharesItem) {
+    await scan([sharesItem]);
+    await scan(csvs.filter(i => kindOf(i) === "media"));
+  } else {
+    const likely = csvs.filter(f => /share|media/i.test(f.name));
+    await scan(likely);
+    if (!shares || !media) await scan(csvs.filter(f => !likely.includes(f)));
+  }
+  return shares ? { built: buildPosts(shares, media), shareName, hadMedia: !!media } : null;
+}
+
+async function openPosts(sharesItem) {
+  setStatus("Reading posts…");
+  const r = await buildFromItems(sharesItem);
+  if (!r) return false;
+  await ensureMediaMatch();
+  setData(r.built, r.shareName, r.hadMedia);
+  return true;
+}
+
+async function zipPosts(sharesItem) {
+  setStatus("Building zip…");
+  const r = await buildFromItems(sharesItem);
+  if (!r) { setStatus("That file doesn't look like a Shares export.", true); return; }
+  await ensureMediaMatch(); applyMediaToPosts(r.built.posts);
+  const withMedia = r.built.posts.filter(p => p.files.length).length;
+  download(await zipWithMedia(r.built.posts), "linkedin-posts.zip");
+  setStatus(`Downloaded ${r.built.posts.length} posts as .md files in linkedin-posts.zip` + (withMedia ? ` (${withMedia} with media)` : ""));
+}
+
+/* ---------- File list view ---------- */
+function setView(v) {
+  document.body.dataset.view = v;
+  $("btnFiles").hidden = !(state.items.length && (v === "posts" || v === "table" || v === "media"));
+  $("btnZip").hidden = v !== "posts";
+}
+
+function showFiles() {
+  setView("files");
+  $("fq").value = "";
+  renderFiles();
+}
+
+// Small CSVs are checked in the background so header-only files can be tagged as empty.
+const EMPTY_SCAN_MAX = 8192;
+async function scanEmpties() {
+  const items = state.items;
+  for (const it of items) {
+    if (state.items !== items) return;
+    if (kindOf(it) === "other" || it.size > EMPTY_SCAN_MAX || it.empty !== undefined) continue;
+    try { it.empty = splitTable(parseRows(await it.text())).rows.length === 0; } catch (e) { it.empty = false; }
+  }
+  if (state.items === items && document.body.dataset.view === "files") renderFiles();
+}
+
+function renderFiles() {
+  const q = $("fq").value.trim().toLowerCase();
+  const all = state.items.map((it, i) => ({ it, i, kind: kindOf(it) }));
+  const vis = all.filter(x => !q || x.it.path.toLowerCase().includes(q));
+  const row = (x, buttons, cls = "") => `<div class="frow ${cls}">
+    <div class="nm"><b>${esc(x.it.path)}</b>${describe(x.it) ? `<div class="ds">${esc(describe(x.it))}</div>` : ""}</div>
+    <span class="sz">${fmtSize(x.it.size)}</span><div class="bt">${buttons}</div></div>`;
+  const btn = (act, i, label, primary) => `<button data-act="${act}" data-i="${i}" ${primary ? 'class="primary"' : ""}>${label}</button>`;
+
+  const shares = vis.filter(x => x.kind === "shares");
+  const csvs = vis.filter(x => (x.kind === "csv" || x.kind === "media") && !x.it.empty);
+  const empties = vis.filter(x => (x.kind === "csv" || x.kind === "media") && x.it.empty);
+  const others = vis.filter(x => x.kind === "other");
+  const hasShares = all.some(x => x.kind === "shares");
+
+  const peopleSrc = vis.filter(x => /^(connections|invitations)\.csv$/i.test(x.it.name));
+  const hasPeople = all.some(x => /^(connections|invitations)\.csv$/i.test(x.it.name));
+  const peopleRow = `<div class="frow ready"><div class="nm"><b>People</b><div class="ds">One table from Connections.csv and Invitations.csv (plus Member Follows when present), with status. Standard and lite downloads.</div></div>
+    <div class="bt">${btn("people", -1, "Open people list", true)}${btn("people-std", -1, "people.csv")}${btn("people-lite", -1, "people_lite.csv")}</div></div>`;
+  const hasRichCsv = all.some(x => x.kind === "media");
+  const mediaRow = `<div class="frow ready"><div class="nm"><b>Rich media</b><div class="ds">${state.media.length ? `${state.media.length} file${state.media.length === 1 ? "" : "s"} added${state.posts.length ? `, ${state.media.filter(m => m.post).length} attached to posts` : ""}. Open the gallery to see how each matched.` : "Add photos and videos downloaded from LinkedIn's Rich media page: they're matched by upload time and attached to your posts."}</div></div>
+    <div class="bt">${btn("media-add", -1, "Add media…", !state.media.length)}${state.media.length ? btn("media", -1, "Open gallery", true) : ""}</div></div>`;
+  const ready = shares.map(x => row(x, btn("posts", x.i, "Browse posts", true) + btn("zip", x.i, "Download as .md zip"), "ready"));
+  if (hasPeople && (!q || peopleSrc.length || "people".includes(q))) ready.push(peopleRow);
+  if ((hasRichCsv || state.media.length) && (!q || "rich media".includes(q))) ready.push(mediaRow);
+  let html = `<h2>Ready to use</h2>`;
+  if (ready.length) html += `<div class="flist">${ready.join("")}</div>`;
+  if (!shares.length) html += hasShares ? `<div class="note">No Shares file matches that filter.</div>`
+    : `<div class="note"${ready.length ? ' style="margin-top:8px"' : ""}>No Shares file in this export, so there are no posts to browse. Basic exports leave posts out; request the Complete export from LinkedIn.</div>`;
+  if (csvs.length) html += `<h2>CSV files<small>preview as a searchable table</small></h2><div class="flist">${csvs.map(x => row(x, btn("table", x.i, "Preview") + btn("dl", x.i, "Download"))).join("")}</div>`;
+  if (empties.length) html += `<h2>Empty files<small>header only, no data in this export</small></h2><div class="flist">${empties.map(x => row(x, btn("table", x.i, "Preview") + btn("dl", x.i, "Download"), "empty")).join("")}</div>`;
+  if (others.length) html += `<h2>Other files<small>download only</small></h2><div class="flist">${others.map(x => row(x, btn("dl", x.i, "Download"))).join("")}</div>`;
+  if (!vis.length) html += `<p class="note">No files match.</p>`;
+  $("fbody").innerHTML = html;
+  $("fsum").textContent = `${all.length} files · ${all.filter(x => x.kind === "shares").length ? "posts available" : "no posts"} · ${all.filter(x => x.kind !== "other").length} CSVs`;
+  setStatus("");
+}
+
+/* ---------- People: Connections + Invitations (+ Member Follows) -> one table (port of connections.py) ---------- */
+const PEOPLE_COLUMNS = ["linkedin_url", "first_name", "last_name", "company", "position", "email",
+  "status", "connected_on", "invite_sent_on", "invites_sent", "invite_received_on", "days_since_invite",
+  "you_follow", "status_changed_on", "first_seen", "last_seen"];
+// No names, emails or employers: small enough to paste into a shared sheet.
+const LITE_COLUMNS = ["linkedin_url", "status", "connected_on", "invite_sent_on", "invites_sent",
+  "invite_received_on", "days_since_invite", "status_changed_on", "last_seen"];
+const MON3 = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
+
+function isoDate(y, m, d) {
+  const t = new Date(Date.UTC(y, m - 1, d));
+  if (t.getUTCFullYear() !== y || t.getUTCMonth() !== m - 1 || t.getUTCDate() !== d) return "";
+  return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+function parseDate(text) {            // formats LinkedIn uses -> "YYYY-MM-DD" or ""
+  const t = (text || "").trim(); let m;
+  if ((m = /^(\d{1,2}) ([A-Za-z]{3}) (\d{4})$/.exec(t))) { const mo = MON3.indexOf(m[2].toLowerCase()); return mo < 0 ? "" : isoDate(+m[3], mo + 1, +m[1]); }
+  if ((m = /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4}), (\d{1,2}):(\d{2}) [AP]M$/i.exec(t))) {
+    let y = +m[3]; if (m[3].length === 2) y += y >= 69 ? 1900 : 2000;
+    return isoDate(y, +m[1], +m[2]);
+  }
+  if ((m = /^(\d{4})-(\d\d)-(\d\d)(?: \d\d:\d\d:\d\d)?$/.exec(t))) return isoDate(+m[1], +m[2], +m[3]);
+  if ((m = /^([A-Za-z]{3}) (\d{1,2}), (\d{4})$/.exec(t))) { const mo = MON3.indexOf(m[1].toLowerCase()); return mo < 0 ? "" : isoDate(+m[3], mo + 1, +m[2]); }
+  return "";
+}
+function usDate(iso) {                // back to the Connections.csv style so keys match across runs
+  const d = parseDate(iso); if (!d) return "";
+  const [y, m, day] = d.split("-");
+  return `${day} ${MON3[+m - 1][0].toUpperCase()}${MON3[+m - 1].slice(1)} ${y}`;
+}
+function daysBetween(aIso, bIso) { return Math.round((Date.parse(aIso) - Date.parse(bIso)) / 86400000); }
+
+function profileKey(url) { const m = /linkedin\.com\/in\/([^/?#\s]+)/i.exec(url || ""); return m ? m[1].toLowerCase() : ""; }
+function profileUrl(url) { const m = /linkedin\.com\/in\/([^/?#\s]+)/i.exec(url || ""); return m ? "https://www.linkedin.com/in/" + m[1] : ""; }
+function splitName(full) {
+  full = (full || "").trim();
+  const i = full.lastIndexOf(" ");
+  return i < 0 ? [full, ""] : [full.slice(0, i), full.slice(i + 1)];
+}
+function personKey(url, first, last, extra = "") {
+  const k = profileKey(url); if (k) return k;
+  const name = `${first.trim().toLowerCase()} ${last.trim().toLowerCase()}`;
+  return extra ? `name:${name}|${extra.trim().toLowerCase()}` : `name:${name}`;
+}
+
+// A LinkedIn CSV whose header row may be preceded by note lines: the header is the first row holding every required column.
+function readTable(text, required) {
+  const rows = parseRows(text), need = required.map(r => r.trim().toLowerCase());
+  const start = rows.findIndex(r => { const cells = r.map(c => c.trim().toLowerCase()); return need.every(n => cells.includes(n)); });
+  if (start < 0) throw new Error(`header with columns ${required.join(", ")} not found`);
+  const heads = rows[start].map(h => h.trim()), out = [];
+  for (const r of rows.slice(start + 1)) {
+    const o = {}; heads.forEach((h, i) => { o[h] = (r[i] ?? "").trim(); });
+    if (Object.values(o).some(Boolean)) out.push(o);
+  }
+  return out;
+}
+
+async function buildPeople(items, asOf, previous) {
+  const find = re => items.find(i => re.test(i.name));
+  const notes = [], people = new Map();
+
+  const connItem = find(/^connections\.csv$/i);
+  if (connItem) {
+    for (const r of readTable(await connItem.text(), ["First Name", "Last Name", "URL"])) {
+      const first = r["First Name"] || "", last = r["Last Name"] || "";
+      const extra = [r["Company"] || "", r["Position"] || "", r["Connected On"] || ""].join("|");
+      let key = personKey(r["URL"] || "", first, last, first || last ? "" : extra);
+      while (people.has(key)) key += "+";
+      people.set(key, { linkedin_url: profileUrl(r["URL"] || ""), first_name: first, last_name: last,
+        company: r["Company"] || "", position: r["Position"] || "", email: r["Email Address"] || "",
+        status: "connected", connected_on: parseDate(r["Connected On"] || "") });
+    }
+  } else notes.push("Connections.csv not found: connection status will be incomplete.");
+
+  const invItem = find(/^invitations\.csv$/i);
+  if (invItem) {
+    for (const r of readTable(await invItem.text(), ["Direction", "Sent At"])) {
+      const sent = parseDate(r["Sent At"] || ""), outgoing = (r["Direction"] || "").toUpperCase() === "OUTGOING";
+      const url = r[outgoing ? "inviteeProfileUrl" : "inviterProfileUrl"] || "";
+      const [first, last] = splitName(r[outgoing ? "To" : "From"] || "");
+      const key = personKey(url, first, last);
+      let p = people.get(key);
+      if (!p) { p = { linkedin_url: profileUrl(url), first_name: first, last_name: last, status: "" }; people.set(key, p); }
+      if (outgoing) {
+        p.invites_sent = String((+p.invites_sent || 0) + 1);
+        const prev = parseDate(p.invite_sent_on || "");
+        if (sent && (!prev || sent > prev)) p.invite_sent_on = sent;
+        if (!p.status) p.status = "invite_unaccepted";
+      } else {
+        const prev = parseDate(p.invite_received_on || "");
+        if (sent && (!prev || sent > prev)) p.invite_received_on = sent;
+        if (!p.status) p.status = "invite_received";
+      }
+    }
+  } else notes.push("Invitations.csv not found: invitation status will be missing.");
+
+  for (const p of people.values()) {
+    const sent = parseDate(p.invite_sent_on || "");
+    if (p.status === "invite_unaccepted" && sent) p.days_since_invite = String(daysBetween(asOf, sent));
+  }
+
+  const prev = new Map();
+  for (const r of previous || []) {
+    const first = r.first_name || "", last = r.last_name || "";
+    const extra = first || last ? "" : [r.company || "", r.position || "", usDate(r.connected_on || "")].join("|");
+    let key = personKey(r.linkedin_url || "", first, last, extra);
+    while (prev.has(key)) key += "+";
+    prev.set(key, r);
+  }
+
+  const followItem = find(/^member_follows.*\.csv$/i);
+  if (followItem) {
+    const names = new Set();
+    for (const r of readTable(await followItem.text(), ["Date", "Status", "FullName"])) {
+      if (["", "active", "following"].includes((r["Status"] || "").toLowerCase())) names.add((r["FullName"] || "").trim().toLowerCase());
+    }
+    notes.push(`Member follows read: ${names.size} names (matched by full name only).`);
+    const byName = new Map();
+    for (const p of people.values()) {
+      const n = `${p.first_name || ""} ${p.last_name || ""}`.trim().toLowerCase();
+      (byName.get(n) || byName.set(n, []).get(n)).push(p);
+    }
+    for (const n of names) { const hit = byName.get(n); if (n && hit && hit.length === 1) hit[0].you_follow = "yes"; }
+  }
+
+  const rows = [];
+  for (const [key, p] of people) {
+    const old = prev.get(key);
+    p.last_seen = asOf;
+    p.first_seen = (old && old.first_seen) || asOf;
+    if (old && !p.you_follow) p.you_follow = old.you_follow || "";
+    p.status_changed_on = old && old.status === p.status ? (old.status_changed_on || p.first_seen) : asOf;
+    rows.push(p);
+  }
+  for (const [key, old] of prev) {
+    if (people.has(key)) continue;
+    const row = { ...old };
+    if (old.status === "connected") { row.status = "disconnected"; row.status_changed_on = asOf; }
+    else if (old.status === "invite_unaccepted") { row.status = "invite_gone"; row.status_changed_on = asOf; }
+    row.days_since_invite = "";
+    rows.push(row);
+  }
+  const summary = {};
+  rows.forEach(r => { summary[r.status] = (summary[r.status] || 0) + 1; });
+  const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  rows.sort((a, b) => cmp(a.status || "", b.status || "") || cmp((a.last_name || "").toLowerCase(), (b.last_name || "").toLowerCase()) ||
+    cmp((a.first_name || "").toLowerCase(), (b.first_name || "").toLowerCase()));
+  return { rows, summary, notes };
+}
+
+// Same quoting as Python's csv module (QUOTE_MINIMAL, "\n" line endings).
+function toCSV(columns, rows) {
+  const cell = v => { v = v == null ? "" : String(v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  return [columns.map(cell).join(","), ...rows.map(r => columns.map(c => cell(r[c])).join(","))].join("\n") + "\n";
+}
+
+function detectExportDate() {            // from a name like ..._10-03-2026 (MM-DD-YYYY)
+  for (const name of [...state.sourceNames, ...state.items.map(i => i.path)]) {
+    const m = /(\d{2})-(\d{2})-(\d{4})/.exec(name);
+    if (m) { const d = isoDate(+m[3], +m[1], +m[2]); if (d) return { date: d, guessed: false }; }
+  }
+  const t = new Date();
+  return { date: isoDate(t.getFullYear(), t.getMonth() + 1, t.getDate()), guessed: true };
+}
+
+async function openPeople() {
+  setStatus("Building people list…");
+  const det = state.asOf ? { date: state.asOf, guessed: false } : detectExportDate();
+  let previous = state.prevPeople, prevSource = state.prevPeople ? "the file you added" : "";
+  if (!previous) {
+    const pi = state.items.find(i => /^people\.csv$/i.test(i.name));
+    if (pi) { previous = readTable(await pi.text(), ["linkedin_url", "status"]); prevSource = pi.path; }
+  }
+  const { rows, summary, notes } = await buildPeople(state.items, det.date, previous);
+  if (!rows.length) { setStatus("No people found: this export has no Connections.csv or Invitations.csv.", true); return; }
+  const lines = [`Export date ${det.date}${det.guessed ? " (no date found in the file name, so today is assumed; change it above if wrong)" : ""}.`, ...notes];
+  lines.push(previous
+    ? `Compared with a previous snapshot of ${previous.length} people (${prevSource}), so first_seen, invite_gone and disconnected are filled in.`
+    : "No previous people.csv: this is a first snapshot (first_seen = export date). Add an earlier people.csv to detect withdrawn invitations and disconnections.");
+  lines.push("people.csv holds other people's names, emails and employers: keep it local. people_lite.csv has only profile URLs, status and dates.");
+  state.table = { kind: "people", limit: TABLE_CAP, it: { name: "people.csv", path: "People" }, headers: PEOPLE_COLUMNS,
+    rows: rows.map(r => PEOPLE_COLUMNS.map(c => r[c] || "")), notes: lines.join("\n"), people: { rows, summary, asOf: det.date } };
+  state.asOfShown = det.date;
+  $("tq").value = "";
+  const st = $("tStatus");
+  st.innerHTML = `<option value="">All statuses (${rows.length})</option>` + Object.keys(summary).sort().map(k => `<option value="${esc(k)}">${esc(k)} (${summary[k]})</option>`).join("");
+  $("tAsOf").value = det.date;
+  setView("table");
+  $("tName").textContent = "People";
+  $("tNote").textContent = state.table.notes; $("tNote").hidden = false;
+  renderTable();
+  setStatus("");
+}
+
+function downloadPeople(lite) {
+  const t = state.table.people;
+  const rows = lite ? t.rows.filter(r => r.linkedin_url) : t.rows;
+  download(new Blob([toCSV(lite ? LITE_COLUMNS : PEOPLE_COLUMNS, rows)], { type: "text/csv" }), lite ? "people_lite.csv" : "people.csv");
+}
+
+/* ---------- Rich media: photos/videos downloaded by hand, matched by upload time ---------- */
+const MEDIA_EXT = /\.(png|jpe?g|gif|webp|heic|heif|avif|bmp|mp4|mov|m4v|webm)$/i;
+const isMediaItem = it => MEDIA_EXT.test(it.name);
+const MATCH_WINDOW = 2 * 60 * 1000;     // Rich_Media.csv times are to the minute
+const when = ts => new Date(ts).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+
+async function addMedia(items) {
+  let added = 0;
+  for (const it of items) {
+    if (state.media.some(m => m.name === it.name && m.size === it.size)) continue;
+    const blob = await it.blob();
+    const num = /(\d{13})/.exec(it.name);
+    let ts = num ? +num[1] : null;       // LinkedIn names downloads by upload time (epoch ms)
+    if (ts !== null && (ts < 1.1e12 || ts > 2.3e12)) ts = null;
+    let name = it.name, n = 2;
+    while (state.media.some(m => m.name === name)) name = it.name.replace(/(\.[^.]+)$/, `-${n++}$1`);
+    state.media.push({ id: state.mediaSeq++, name, size: it.size, blob, url: URL.createObjectURL(blob),
+      video: /\.(mp4|mov|m4v|webm)$/i.test(it.name), ts, row: undefined, post: null });
+    added++;
+  }
+  return added;
+}
+
+async function loadMediaRows() {
+  if (state.mediaRows) return state.mediaRows;
+  const csv = state.items.find(i => /^rich_media.*\.csv$/i.test(i.name));
+  state.mediaRows = [];
+  if (csv) {
+    try {
+      for (const r of readTable(await csv.text(), ["Date/Time"])) {
+        const ts = parseMediaDate(r["Date/Time"]);
+        if (ts === null) continue;
+        const type = (/You uploaded (?:a|an) (.+?) on /i.exec(r["Date/Time"]) || [])[1] || "";
+        state.mediaRows.push({ ts, type, desc: r["Media Description"] || "", link: r["Media Link"] || "" });
+      }
+    } catch (e) { console.error("Rich_Media.csv unreadable", e); }
+  }
+  return state.mediaRows;
+}
+
+// Match each file to the nearest Rich_Media.csv row; then (if posts are built) attach to posts.
+async function ensureMediaMatch() {
+  if (!state.media.length) return;
+  const rows = await loadMediaRows();
+  for (const m of state.media) {
+    if (m.row !== undefined) continue;
+    let best = null, bd = Infinity;
+    if (m.ts !== null) for (const r of rows) { const d = Math.abs(r.ts - m.ts); if (d < bd) { bd = d; best = r; } }
+    m.row = best && bd <= MATCH_WINDOW ? best : null;
+  }
+}
+
+async function ensurePosts() {
+  if (!state.posts.length && state.items.some(i => kindOf(i) === "shares")) {
+    const r = await buildFromItems(null);
+    if (r) state.posts = r.built.posts;
+  }
+  applyMediaToPosts(state.posts);
+}
+
+function applyMediaToPosts(posts) {
+  for (const p of posts) p.files = [];
+  for (const m of state.media) {
+    let target = null;
+    const manual = state.manual.get(m.id);
+    if (manual === null) target = null;                                   // explicitly detached
+    else if (manual !== undefined) target = posts.find(p => p.link === manual) || null;
+    else if (m.row && /feed|post|video/i.test(m.row.type)) {              // post uploads attach by time
+      let bd = Infinity;
+      for (const p of posts) { if (p.ts === null) continue; const d = Math.abs(p.ts - m.row.ts); if (d < bd) { bd = d; target = p; } }
+      if (bd > MATCH_WINDOW) target = null;
+    }
+    m.post = target ? { link: target.link, date: target.date, text: firstLine(target) } : null;
+    if (target) target.files.push(m);
+  }
+}
+
+function mediaStatus(m) {
+  if (m.post) return `<span class="st ok">Attached to ${esc((m.post.date || "").slice(0, 10))}: ${esc(m.post.text.slice(0, 60) || "(reshare)")}</span>`;
+  if (m.row) return `<span class="st">Matches Rich_Media.csv: ${esc(m.row.type)} (${esc(when(m.row.ts))}); ${/feed|post|video/i.test(m.row.type) ? "no post found at that time" : "not a post upload, so not attached"}</span>`;
+  return `<span class="st">${m.ts ? "Not in Rich_Media.csv (the export may predate this upload)" : "No upload time in the file name"}</span>`;
+}
+
+function mediaThumb(m) {
+  return m.video ? `<video src="${m.url}" preload="metadata" muted></video>` : `<img src="${m.url}" alt="${esc(m.name)}" loading="lazy">`;
+}
+
+async function showMedia() {
+  setView("media");
+  await ensureMediaMatch(); await ensurePosts();
+  renderMedia();
+}
+
+function renderMedia() {
+  const ms = state.media;
+  const attached = ms.filter(m => m.post).length;
+  $("msum").textContent = ms.length ? `${ms.length} file${ms.length === 1 ? "" : "s"} · ${attached} attached to posts` : "";
+  $("mgrid").innerHTML = ms.length ? ms.slice().sort((a, b) => (b.ts || 0) - (a.ts || 0)).map(m => `<div class="mcard">
+    <div class="th" data-act="open" data-id="${m.id}">${mediaThumb(m)}</div>
+    <div class="in"><b>${esc(m.name)}</b><span>${fmtSize(m.size)}${m.ts ? " · uploaded " + esc(when(m.ts)) : ""}</span>${mediaStatus(m)}
+    <div class="bt"><button data-act="attach" data-id="${m.id}">${m.post ? "Move to another post…" : "Attach to post…"}</button>${m.post ? `<button data-act="detach" data-id="${m.id}">Detach</button>` : ""}<button data-act="remove" data-id="${m.id}">Remove</button></div></div></div>`).join("")
+    : `<p class="note" style="grid-column:1/-1">No media added yet. Drop photos or videos downloaded from LinkedIn's Rich media page, or use Add media…</p>`;
+  setStatus("");
+}
+
+function openDialog(title, html) { $("dlgTitle").textContent = title; $("dlgBody").innerHTML = html; $("dlg").hidden = false; }
+function closeDialog() { $("dlg").hidden = true; }
+
+// Attach media to this post: pick from the tray, nearest in time first.
+function openAttachDialog(p) {
+  const render = () => {
+    const list = state.media.slice().sort((a, b) => Math.abs((a.ts ?? 1e15) - (p.ts ?? 0)) - Math.abs((b.ts ?? 1e15) - (p.ts ?? 0)));
+    $("dlgBody").innerHTML = list.length
+      ? `<p style="margin:0 0 12px;color:var(--muted)">Click a file to attach it to, or remove it from, this post. Closest upload times first.</p><div class="mgrid">${list.map(m => `<div class="mcard ${m.post && m.post.link === p.link ? "on" : ""}" data-pick="${m.id}" style="cursor:pointer">
+        <div class="th">${mediaThumb(m)}</div><div class="in"><b>${esc(m.name)}</b><span>${m.ts ? esc(when(m.ts)) : ""}</span>${m.post && m.post.link !== p.link ? `<span class="st">Attached to another post</span>` : m.post ? `<span class="st ok">Attached to this post</span>` : ""}</div></div>`).join("")}</div>`
+      : `<p>No media added yet.</p><button id="dlgAdd" class="primary">Add media…</button>`;
+  };
+  openDialog("Attach media", ""); render();
+  state.dialog = { render, pick: id => {
+    const m = state.media.find(x => x.id === id); if (!m) return;
+    state.manual.set(m.id, m.post && m.post.link === p.link ? null : p.link);
+    applyMediaToPosts(state.posts); render(); renderPost();
+  } };
+}
+
+// Attach one media file to a post of your choice (from the gallery).
+async function openPostChooser(m) {
+  await ensurePosts();
+  if (!state.posts.length) { setStatus("No posts to attach to: add a Shares file first.", true); return; }
+  const draw = () => {
+    const q = ($("pq") ? $("pq").value : "").trim().toLowerCase();
+    const list = state.posts.filter(p => !q || p.commentary.toLowerCase().includes(q) || (p.date || "").includes(q))
+      .sort((a, b) => m.ts ? Math.abs(a.ts - m.ts) - Math.abs(b.ts - m.ts) : (b.ts ?? 0) - (a.ts ?? 0)).slice(0, 80);
+    $("plist").innerHTML = list.map(p => `<li data-link="${esc(p.link)}"><div class="d">${esc(p.date)}</div>${esc(firstLine(p).slice(0, 110) || "(reshare)")}</li>`).join("") || "<li>No posts match.</li>";
+  };
+  openDialog(`Attach ${m.name} to a post`, `<input id="pq" type="search" placeholder="Search posts" style="width:100%"><ul class="pl" id="plist"></ul>`);
+  draw();
+  $("pq").addEventListener("input", draw);
+  $("plist").onclick = e => {
+    const li = e.target.closest("li[data-link]"); if (!li) return;
+    state.manual.set(m.id, li.dataset.link); applyMediaToPosts(state.posts); closeDialog(); renderMedia();
+  };
+  state.dialog = null;
+}
+
+async function mediaChanged(msg) {
+  await ensureMediaMatch();
+  applyMediaToPosts(state.posts);
+  const v = document.body.dataset.view;
+  if (v === "media") renderMedia(); else if (v === "posts") renderPost(); else if (v === "files") renderFiles();
+  if (msg) setStatus(msg);
+}
+
+async function zipWithMedia(posts) {
+  const enc = new TextEncoder();
+  const files = posts.map(p => ({ name: p.filename, data: enc.encode(buildMarkdown(p)) }));
+  const seen = new Set();
+  for (const p of posts) for (const m of p.files || []) {
+    if (seen.has(m.id)) continue; seen.add(m.id);
+    files.push({ name: "media/" + m.name, data: new Uint8Array(await m.blob.arrayBuffer()) });
+  }
+  return makeZip(files);
+}
+
+/* ---------- Table preview ---------- */
+const TABLE_CAP = 500;
+// Files that hold a single record by nature: shown as Field | Value instead of a one-row table.
+const VERTICAL = new Set(["ad_targeting", "profile", "registration"]);
+const baseKey = it => it.name.replace(/\.csv$/i, "").replace(/_\d+$/, "").toLowerCase();
+
+// Some LinkedIn files put a "Notes:" paragraph above the header. The header is the first row
+// with the same width as most of the data.
+function splitTable(rows) {
+  const widths = {};
+  rows.forEach(r => { widths[r.length] = (widths[r.length] || 0) + 1; });
+  const modal = +Object.keys(widths).sort((a, b) => widths[b] - widths[a] || b - a)[0];
+  const start = Math.max(0, rows.findIndex(r => r.length === modal));
+  return { headers: rows[start] || [], rows: rows.slice(start + 1), notes: rows.slice(0, start).map(r => r.join(" ")).join("\n\n") };
+}
+
+async function openTable(it) {
+  setStatus(`Reading ${it.name}…`);
+  const t = splitTable(parseRows(await it.text()));
+  t.it = it; t.vertical = VERTICAL.has(baseKey(it)) && t.rows.length === 1; t.kind = "csv"; t.limit = TABLE_CAP;
+  state.table = t;
+  $("tq").value = "";
+  setView("table");
+  $("tName").textContent = it.path;
+  $("tNote").textContent = state.table.notes; $("tNote").hidden = !state.table.notes;
+  renderTable();
+  setStatus("");
+}
+
+// Empty, or only invisible characters (zero-width spaces, direction marks, Hangul fillers...): looks blank to a person.
+const isBlankCell = v => !v.replace(/[\p{Z}\p{Cf}\u115F\u1160\u3164\uFFA0\u2800\u034F]/gu, "");
+
+// Natural order for a column: numbers numerically, dates chronologically, text case-insensitively.
+function cmpCell(a, b) {
+  const na = +a, nb = +b;
+  if (isFinite(na) && isFinite(nb)) return na - nb;
+  const da = parseDate(a), db = parseDate(b);
+  if (da && db) return da < db ? -1 : da > db ? 1 : 0;
+  return a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
+}
+
+function renderTable() {
+  const t = state.table, q = $("tq").value.trim().toLowerCase();
+  const isPeople = t.kind === "people";
+  for (const id of ["tStatus", "tAsOfWrap", "tPrev", "tLite"]) $(id).hidden = !isPeople;
+  $("tDl").textContent = isPeople ? "Download people.csv" : "Download CSV";
+  $("tbl").className = t.vertical ? "kv" : "";
+  if (t.vertical) {
+    const rec = t.rows[0];
+    const fields = t.headers.map((h, i) => [h, rec[i] || ""]).filter(([h, v]) => !q || h.toLowerCase().includes(q) || v.toLowerCase().includes(q));
+    $("tInfo").textContent = q ? `${fields.length} of ${t.headers.length} fields match` : `${t.headers.length} fields`;
+    $("tbl").innerHTML = `<tbody>${fields.map(([h, v]) => `<tr><td class="k">${esc(h)}</td><td>${esc(v)}</td></tr>`).join("")}</tbody>`;
+    $("tq").placeholder = "Search fields";
+    $("tMore").hidden = true;
+    return;
+  }
+  $("tq").placeholder = "Search rows";
+  const sIdx = isPeople ? t.headers.indexOf("status") : -1, sVal = isPeople ? $("tStatus").value : "";
+  const hit = (q || sVal) ? t.rows.filter(r => (!sVal || r[sIdx] === sVal) && (!q || r.some(c => c.toLowerCase().includes(q)))) : t.rows;
+  let ordered = hit;
+  const fIdx = t.headers.indexOf("first_name"), lIdx = t.headers.indexOf("last_name"), uIdx = t.headers.indexOf("linkedin_url");
+  const anon = r => isPeople && !r[fIdx] && !r[lIdx] && !r[uIdx];      // LinkedIn withheld the person's details
+  if (t.sort) {
+    const { col, dir } = t.sort;
+    ordered = hit.slice().sort((ra, rb) => {
+      const a = ra[col] || "", b = rb[col] || "";
+      const ba = isBlankCell(a), bb = isBlankCell(b);
+      if (ba || bb) return ba === bb ? 0 : ba ? 1 : -1;                   // blanks (even invisible ones) always last
+      return dir * cmpCell(a, b);
+    });
+  } else if (isPeople) {                                                   // same order as the CSV, anonymous rows last in each status
+    ordered = [];
+    for (let i = 0; i < hit.length;) {                                     // each run of one status: named rows, then anonymous
+      let j = i; while (j < hit.length && hit[j][sIdx] === hit[i][sIdx]) j++;
+      const run = hit.slice(i, j);
+      ordered.push(...run.filter(r => !anon(r)), ...run.filter(anon));
+      i = j;
+    }
+  }
+  const limit = t.limit || TABLE_CAP;
+  const shown = ordered.slice(0, limit);
+  $("tInfo").textContent = `${t.headers.length} columns · ` + ((q || sVal) ? `${hit.length} of ${t.rows.length} rows match` : `${t.rows.length} rows`) +
+    (hit.length > shown.length ? ` · showing ${shown.length}` : "");
+  const more = $("tMore");
+  if (hit.length > shown.length) {
+    const left = hit.length - shown.length;
+    more.hidden = false;
+    more.innerHTML = `<span>Showing ${shown.length} of ${hit.length}</span><button id="tNext">Show next ${Math.min(TABLE_CAP, left)}</button><button id="tAll">Show all ${hit.length}</button>`;
+  } else more.hidden = true;
+  $("tbl").innerHTML = `<thead><tr>${t.headers.map((h, i) => {
+    const on = t.sort && t.sort.col === i;
+    return `<th class="sortable" data-col="${i}" aria-sort="${on ? (t.sort.dir === 1 ? "ascending" : "descending") : "none"}" title="Click to sort">${esc(h)}${on ? `<span class="arr">${t.sort.dir === 1 ? "▲" : "▼"}</span>` : ""}</th>`;
+  }).join("")}</tr></thead><tbody>` +
+    shown.map(r => `<tr>${t.headers.map((_, i) => anon(r) && i === fIdx
+      ? `<td class="anon" title="LinkedIn did not include this person's details">(details withheld by LinkedIn)</td>`
+      : `<td title="${esc(r[i] || "")}">${esc(r[i] || "")}</td>`).join("")}</tr>`).join("") + `</tbody>`;
+}
+
+function setStatus(t, isErr) { const s = $("status"); s.textContent = t; s.classList.toggle("err", !!isErr); }
+
+function showMsg(t, isErr) { const m = document.getElementById("msg"); m.textContent = t; m.style.display = "block"; setStatus(t, isErr); }
+
+/* ---------- UI state ---------- */
+const state = { media: [], mediaSeq: 1, mediaRows: null, manual: new Map(), dialog: null, items: [], sourceNames: [], asOf: null, prevPeople: null, table: null, posts: [], view: [], sel: null, newestFirst: true, mediaNote: "" };
+
+function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+function firstLine(p) { return p.commentary.split("\n")[0]; }
+
+function setData(built, shareName, hadMedia) {
+  state.posts = built.posts;
+  applyMediaToPosts(state.posts);
+  state.mediaNote = hadMedia ? `${built.matched}/${built.mediaTotal} media matched` : "no Rich_Media.csv";
+  const years = [...new Set(built.posts.map(p => (p.date || "").slice(0, 4)).filter(Boolean))].sort().reverse();
+  $("year").innerHTML = `<option value="">All years</option>` + years.map(y => `<option>${y}</option>`).join("");
+  const counts = {};
+  built.posts.forEach(p => p.hashtags.forEach(t => { const k = t.toLowerCase(); (counts[k] ||= { n: 0, label: t }).n++; }));
+  const tags = Object.values(counts).sort((a, b) => b.n - a.n || a.label.localeCompare(b.label));
+  $("tag").innerHTML = `<option value="">All hashtags</option>` + tags.map(t => `<option value="${esc(t.label.toLowerCase())}">#${esc(t.label)} (${t.n})</option>`).join("");
+  $("q").value = ""; $("noRe").checked = false;
+  setView("posts");
+  setStatus(`${shareName}: ${built.posts.length} posts`);
+  state.sel = null;
+  applyFilters();
+}
+
+function applyFilters() {
+  const q = $("q").value.trim().toLowerCase(), year = $("year").value, tag = $("tag").value, noRe = $("noRe").checked;
+  let v = state.posts.filter(p =>
+    (!q || p.commentary.toLowerCase().includes(q) || p.sharedUrl.toLowerCase().includes(q)) &&
+    (!year || (p.date || "").startsWith(year)) &&
+    (!tag || p.hashtags.some(t => t.toLowerCase() === tag)) &&
+    (!noRe || p.commentary));
+  v.sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0) || a.idx - b.idx);
+  if (state.newestFirst) v.reverse();
+  state.view = v;
+  if (!v.includes(state.sel)) state.sel = v[0] || null;
+  $("btnSort").textContent = state.newestFirst ? "Newest first" : "Oldest first";
+  $("count").textContent = `${v.length} of ${state.posts.length} posts · ${state.mediaNote}`;
+  renderList(); renderPost();
+}
+
+function renderList() {
+  $("list").innerHTML = state.view.map(p => {
+    const t = firstLine(p);
+    return `<li data-i="${p.idx}" role="option" class="${p === state.sel ? "sel" : ""}">
+      <div class="d"><span>${esc((p.date || "").slice(0, 10))}</span>${p.media.length ? '<span class="tag">media</span>' : ""}${p.sharedUrl ? '<span class="tag">link</span>' : ""}</div>
+      <div class="t ${t ? "" : "empty"}">${t ? esc(t) : "(Reshare — no commentary)"}</div></li>`;
+  }).join("");
+}
+
+function renderBody(text) {
+  if (!text) return `<div class="body empty">(Reshare — no commentary)</div>`;
+  const html = text.split(/(https?:\/\/[^\s<]+)/g).map((part, i) => {
+    if (i % 2) {                          // URL: keep trailing punctuation outside the link
+      const m = /^(.*?)([.,;:!?)\]]*)$/.exec(part);
+      return `<a href="${esc(m[1])}" target="_blank" rel="noopener noreferrer">${esc(m[1])}</a>${esc(m[2])}`;
+    }
+    return esc(part).replace(/(^|[\s(])#(\w+)/g, (_, pre, t) => `${pre}<span class="hash" data-tag="${t.toLowerCase()}">#${t}</span>`);
+  }).join("");
+  return `<div class="body">${html}</div>`;
+}
+
+function renderPost() {
+  const main = $("main"), p = state.sel;
+  if (!p) { main.innerHTML = `<div class="nomatch">No posts match the current filters.</div>`; return; }
+  const pos = state.view.indexOf(p);
+  const safeLink = /^https?:\/\//.test(p.link) ? p.link : "";
+  main.innerHTML = `
+    <div class="nav">
+      <span class="pos">Post ${pos + 1} of ${state.view.length}</span>
+      <button id="prev" ${pos === 0 ? "disabled" : ""}>← Previous</button>
+      <button id="next" ${pos === state.view.length - 1 ? "disabled" : ""}>Next →</button>
+    </div>
+    <article>
+      <div class="meta">
+        <span>${esc(p.date)}</span><span>${p.words} words</span>
+        ${p.visibility ? `<span>${esc(p.visibility)}</span>` : ""}
+        <span>${esc(p.filename)}</span>
+      </div>
+      ${renderBody(p.commentary)}
+      ${p.sharedUrl ? `<div class="media">Shared link: <a href="${esc(p.sharedUrl)}" target="_blank" rel="noopener noreferrer">${esc(p.sharedUrl)}</a></div>` : ""}
+      ${(p.files || []).map(m => `<figure class="pm">${m.video ? `<video src="${m.url}" controls></video>` : `<img src="${m.url}" alt="${esc(m.name)}">`}<figcaption>${esc(m.name)}<button data-detach="${m.id}">Remove</button></figcaption></figure>`).join("")}
+      ${p.media.length ? `<div class="media">Media links<ul>${p.media.map(u => `<li><a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a></li>`).join("")}</ul></div>` : ""}
+      <div class="actions">
+        ${safeLink ? `<a href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer"><button>Open on LinkedIn</button></a>` : ""}
+        <button id="attachMedia">Attach media…</button>
+        <button id="copyMd">Copy Markdown</button>
+        <button id="dlMd">Download ${(p.files || []).length ? ".md + media" : ".md"}</button>
+      </div>
+      <div class="kbd"><kbd>j</kbd>/<kbd>↓</kbd> next · <kbd>k</kbd>/<kbd>↑</kbd> previous · <kbd>/</kbd> search</div>
+    </article>`;
+  main.scrollTop = 0;
+  $("prev").onclick = () => step(-1); $("next").onclick = () => step(1);
+  $("dlMd").onclick = async () => (p.files || []).length
+    ? download(await zipWithMedia([p]), p.filename.replace(/\.md$/, "") + ".zip")
+    : download(new Blob([buildMarkdown(p)], { type: "text/markdown" }), p.filename);
+  $("attachMedia").onclick = () => openAttachDialog(p);
+  $("copyMd").onclick = async e => {
+    const b = e.currentTarget;
+    try { await navigator.clipboard.writeText(buildMarkdown(p)); b.textContent = "Copied"; }
+    catch { b.textContent = "Copy failed"; }
+    setTimeout(() => (b.textContent = "Copy Markdown"), 1200);
+  };
+}
+
+function select(p) {
+  state.sel = p; renderList(); renderPost();
+  const li = $("list").querySelector("li.sel"); if (li) li.scrollIntoView({ block: "nearest" });
+}
+function step(d) {
+  const i = state.view.indexOf(state.sel) + d;
+  if (i >= 0 && i < state.view.length) select(state.view[i]);
+}
+
+/* ---------- Wiring ---------- */
+$("list").addEventListener("click", e => {
+  const li = e.target.closest("li"); if (li) select(state.posts[+li.dataset.i]);
+});
+$("main").addEventListener("click", e => {
+  const h = e.target.closest(".hash"); if (!h) return;
+  const sel = $("tag"); if ([...sel.options].some(o => o.value === h.dataset.tag)) { sel.value = h.dataset.tag; applyFilters(); }
+});
+["q", "year", "tag", "noRe"].forEach(id => $(id).addEventListener(id === "q" ? "input" : "change", applyFilters));
+$("btnSort").onclick = () => { state.newestFirst = !state.newestFirst; applyFilters(); };
+$("btnZip").onclick = async () => download(await zipWithMedia(state.posts), "linkedin-posts.zip");
+$("btnFiles").onclick = showFiles;
+$("mAdd").onclick = () => $("mediaFile").click();
+$("mediaFile").onchange = async e => {
+  const files = Array.from(e.target.files, f => itemFromFile(f)); e.target.value = "";
+  try { const n = await addMedia(files); await mediaChanged(`Added ${n} media file${n === 1 ? "" : "s"}.`); }
+  catch (err) { reportError(err); }
+};
+$("mgrid").addEventListener("click", async e => {
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  const m = state.media.find(x => x.id === +b.dataset.id); if (!m) return;
+  try {
+    if (b.dataset.act === "open") window.open(m.url, "_blank", "noopener");
+    else if (b.dataset.act === "attach") await openPostChooser(m);
+    else if (b.dataset.act === "detach") { state.manual.set(m.id, null); applyMediaToPosts(state.posts); renderMedia(); }
+    else if (b.dataset.act === "remove") {
+      URL.revokeObjectURL(m.url); state.media = state.media.filter(x => x !== m); state.manual.delete(m.id);
+      applyMediaToPosts(state.posts); renderMedia();
+    }
+  } catch (err) { reportError(err); }
+});
+$("dlgClose").onclick = closeDialog;
+$("dlg").addEventListener("click", e => {
+  if (e.target === $("dlg")) closeDialog();
+  const card = e.target.closest("[data-pick]"); if (card && state.dialog) state.dialog.pick(+card.dataset.pick);
+  if (e.target.id === "dlgAdd") $("mediaFile").click();
+});
+$("main").addEventListener("click", e => {
+  const d = e.target.closest("[data-detach]"); if (!d) return;
+  state.manual.set(+d.dataset.detach, null); applyMediaToPosts(state.posts); renderPost();
+});
+$("fq").addEventListener("input", renderFiles);
+$("tq").addEventListener("input", () => { if (state.table) state.table.limit = TABLE_CAP; renderTable(); });
+$("tbl").addEventListener("click", e => {
+  const th = e.target.closest("th[data-col]"), t = state.table; if (!th || !t) return;
+  const col = +th.dataset.col;
+  if (!t.sort || t.sort.col !== col) t.sort = { col, dir: 1 };
+  else if (t.sort.dir === 1) t.sort.dir = -1;
+  else t.sort = null;                                  // third click: back to the original order
+  t.limit = TABLE_CAP; renderTable();
+});
+$("tMore").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b || !state.table) return;
+  state.table.limit = (state.table.limit || TABLE_CAP) + (b.id === "tAll" ? Infinity : TABLE_CAP);
+  renderTable();
+});
+$("tDl").onclick = async () => {
+  const t = state.table;
+  if (t.kind === "people") downloadPeople(false); else download(await t.it.blob(), t.it.name);
+};
+$("tLite").onclick = () => downloadPeople(true);
+$("tStatus").addEventListener("change", () => { if (state.table) state.table.limit = TABLE_CAP; renderTable(); });
+$("tAsOf").addEventListener("change", e => { if (e.target.value) { state.asOf = e.target.value; openPeople().catch(reportError); } });
+$("tPrev").onclick = () => $("tPrevFile").click();
+$("tPrevFile").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  try { state.prevPeople = readTable(await f.text(), ["linkedin_url", "status"]); await openPeople(); }
+  catch (err) { reportError(new Error("That doesn't look like a people.csv from this tool: " + err.message)); }
+};
+$("fbody").addEventListener("click", async e => {
+  const b = e.target.closest("button[data-act]"); if (!b) return;
+  const it = state.items[+b.dataset.i];
+  try {
+    switch (b.dataset.act) {
+      case "posts": if (!(await openPosts(it))) setStatus("That file doesn't look like a Shares export (expected Date, ShareLink, ShareCommentary).", true); break;
+      case "zip": await zipPosts(it); break;
+      case "people": await openPeople(); break;
+      case "media-add": $("mediaFile").click(); break;
+      case "media": await showMedia(); break;
+      case "people-std": case "people-lite": await openPeople(); if (state.table && state.table.kind === "people") downloadPeople(b.dataset.act === "people-lite"); break;
+      case "table": await openTable(it); break;
+      case "dl": download(await it.blob(), it.name); break;
+    }
+  } catch (err) { reportError(err); }
+});
+$("btnPick").onclick = $("btnLoad").onclick = () => $("file").click();
+$("file").onchange = e => { loadFiles(Array.from(e.target.files, f => itemFromFile(f))).catch(reportError); e.target.value = ""; };
+
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !$("dlg").hidden) { closeDialog(); return; }
+  if (!$("dlg").hidden || document.body.dataset.view !== "posts" || e.metaKey || e.ctrlKey || e.altKey) return;
+  const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
+  if (e.key === "/" && !typing) { e.preventDefault(); $("q").focus(); }
+  else if (e.key === "Escape" && typing) document.activeElement.blur();
+  else if (!typing && (e.key === "j" || e.key === "ArrowDown")) { e.preventDefault(); step(1); }
+  else if (!typing && (e.key === "k" || e.key === "ArrowUp")) { e.preventDefault(); step(-1); }
+});
+
+let dragDepth = 0;
+addEventListener("dragenter", e => { e.preventDefault(); dragDepth++; document.body.classList.add("dragging"); });
+addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dragging"); } });
+addEventListener("dragover", e => e.preventDefault());
+addEventListener("drop", e => {
+  e.preventDefault(); dragDepth = 0; document.body.classList.remove("dragging");
+  try {
+    const snap = snapshotDrop(e.dataTransfer);          // synchronous, before any await
+    filesFromSnapshot(snap).then(loadFiles).catch(reportError);
+  } catch (err) { reportError(err); }
+});
+function reportError(err) { console.error(err); showMsg("Something went wrong reading that: " + (err && err.message || err), true); }
+window.addEventListener("unhandledrejection", e => reportError(e.reason));
+</script>
+</body>
+</html>
