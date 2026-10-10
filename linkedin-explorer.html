@@ -172,6 +172,7 @@
   th.sortable { cursor: pointer; user-select: none; }
   th.sortable:hover { color: var(--accent); }
   th .arr { color: var(--accent); margin-left: 4px; }
+  img.mini { height: 44px; border-radius: 4px; vertical-align: middle; }
   td.anon { color: var(--muted); font-style: italic; }
   th { position: sticky; top: 0; background: var(--panel); border-bottom: 2px solid var(--line); z-index: 1; }
   tr:hover td { background: var(--hover); }
@@ -198,6 +199,8 @@
   <span id="status" role="status" style="font-size:13px;color:var(--muted)"></span>
   <button id="btnZip" class="primary" hidden title="Download every post as a .md file in one zip">Download all as .zip</button>
   <button id="btnLoad">Open files…</button>
+  <button id="btnDir">Open folder…</button>
+  <input id="dirFile" type="file" webkitdirectory multiple hidden>
   <input id="file" type="file" accept=".csv,.zip" multiple hidden>
 </header>
 
@@ -207,7 +210,7 @@
     <p>Drag in the export <code>.zip</code> exactly as LinkedIn sent it,<br>or the unzipped folder, or individual CSV files.</p>
     <p>You'll get a list of everything inside, and can open what's useful.<br>Photos and videos from LinkedIn's Rich media page can be added too.</p>
     <p>Everything is read in your browser. Nothing is uploaded.</p>
-    <p><button id="btnPick" class="primary">Choose files…</button></p>
+    <p><button id="btnPick" class="primary">Choose files…</button> <button id="btnDirPick" class="primary">Choose folder…</button></p>
     <div id="msg"></div>
   </div>
 </section>
@@ -495,14 +498,23 @@ async function expandZips(items, prefix = "", depth = 0) {
 /* ---------- File intake: dropped files, folders, or the picker ---------- */
 // Must run synchronously inside the drop event: the DataTransfer is emptied once the handler yields.
 function snapshotDrop(dt) {
-  const entries = [];
+  const entries = [], handles = [];
   const items = dt.items || [];
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
-    const entry = it.kind === "file" && it.webkitGetAsEntry ? it.webkitGetAsEntry() : null;
+    if (it.kind !== "file") continue;
+    const entry = it.webkitGetAsEntry ? it.webkitGetAsEntry() : null;
     if (entry) entries.push(entry);
+    if (it.getAsFileSystemHandle) { try { handles.push(it.getAsFileSystemHandle()); } catch (e) { /* not available */ } }
   }
-  return { entries, files: Array.from(dt.files || []) };
+  const files = Array.from(dt.files || []);
+  return { entries, handles, files,
+    diag: `${items.length} dropped item(s), ${entries.filter(e => e.isDirectory).length} folder(s), ${files.length} file(s)` };
+}
+
+async function walkHandle(h, prefix, out) {             // File System Access API (Chromium)
+  if (h.kind === "file") out.push(itemFromFile(await h.getFile(), prefix + h.name));
+  else if (h.kind === "directory") for await (const [, child] of h.entries()) await walkHandle(child, prefix + h.name + "/", out);
 }
 
 async function filesFromSnapshot(snap) {
@@ -521,8 +533,14 @@ async function filesFromSnapshot(snap) {
     }
   };
   try { for (const e of snap.entries) await walk(e); }
-  catch (err) { console.error("Folder read failed, falling back to dropped files", err); }
-  return out.length ? out : snap.files.filter(f => f.size > 0 || /\.(csv|zip)$/i.test(f.name)).map(f => itemFromFile(f));
+  catch (err) { console.error("Folder read via entries failed", err); }
+  if (!out.length && snap.handles.length) {            // second way to read a dropped folder
+    try { for (const h of await Promise.all(snap.handles)) if (h) await walkHandle(h, "", out); }
+    catch (err) { console.error("Folder read via file handles failed", err); }
+  }
+  if (!out.length) snap.files.filter(f => f.size > 0).forEach(f => out.push(itemFromFile(f)));   // a folder shows up as an empty "file"
+  console.info("Drop:", snap.diag, "->", out.length, "file(s) read");
+  return out;
 }
 
 /* ---------- What each file is, and what can be done with it ---------- */
@@ -545,6 +563,7 @@ function describe(it) { return DESCRIPTIONS[it.name.replace(/\.csv$/i, "").repla
 function fmtSize(n) { return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB` : `${(n / 1048576).toFixed(1)} MB`; }
 
 async function loadFiles(items) {
+  items = items.filter(i => !i.name.startsWith("."));        // .DS_Store and friends
   const hadZip = items.some(f => /\.zip$/i.test(f.name));
   if (hadZip) setStatus("Opening zip…");
   const rawNames = items.map(i => i.path);
@@ -565,7 +584,7 @@ async function loadFiles(items) {
     return;
   }
   state.sourceNames = rawNames; state.asOf = null; state.prevPeople = null;
-  state.posts = []; state.mediaRows = null; state.media.forEach(m => { m.row = undefined; });
+  state.posts = []; state.mediaRows = null; state.comments = null; state.media.forEach(m => { m.row = undefined; m.comment = undefined; });
   state.items = items.sort((a, b) => a.path.localeCompare(b.path));
   scanEmpties();
   // A couple of loose CSVs (e.g. just Shares.csv): skip the list and open the posts if they are Shares.
@@ -922,6 +941,23 @@ async function loadMediaRows() {
   return state.mediaRows;
 }
 
+// Comments_*.csv has second-precision times. A photo added to a comment is stamped a moment before the comment.
+const COMMENT_BEFORE = 2000, COMMENT_AFTER = 15000;       // comment time minus file time, in ms
+async function loadComments() {
+  if (state.comments) return state.comments;
+  state.comments = [];
+  const csv = state.items.find(i => /^comments.*\.csv$/i.test(i.name));
+  if (csv) {
+    try {
+      for (const r of readTable(await csv.text(), ["Date", "Link", "Message"])) {
+        const t = parseShareDate(r["Date"]);
+        if (t !== null) state.comments.push({ ts: t, date: r["Date"], link: r["Link"] || "", message: r["Message"] || "" });
+      }
+    } catch (e) { console.error("Comments csv unreadable", e); }
+  }
+  return state.comments;
+}
+
 // Match each file to the nearest Rich_Media.csv row; then (if posts are built) attach to posts.
 async function ensureMediaMatch() {
   if (!state.media.length) return;
@@ -931,6 +967,17 @@ async function ensureMediaMatch() {
     let best = null, bd = Infinity;
     if (m.ts !== null) for (const r of rows) { const d = Math.abs(r.ts - m.ts); if (d < bd) { bd = d; best = r; } }
     m.row = best && bd <= MATCH_WINDOW ? best : null;
+  }
+  const comments = await loadComments();
+  for (const m of state.media) {
+    if (m.comment !== undefined) continue;
+    m.comment = null;
+    if (m.ts === null || (m.row && /feed|post|video/i.test(m.row.type))) continue;     // post uploads attach to posts
+    let bd = Infinity;
+    for (const c of comments) {
+      const d = c.ts - m.ts;
+      if (d >= -COMMENT_BEFORE && d <= COMMENT_AFTER && Math.abs(d) < bd) { bd = Math.abs(d); m.comment = c; }
+    }
   }
 }
 
@@ -960,6 +1007,10 @@ function applyMediaToPosts(posts) {
 }
 
 function mediaStatus(m) {
+  if (m.comment && !m.post) {
+    const c = m.comment, link = /^https?:\/\//.test(c.link) ? ` <a href="${esc(c.link)}" target="_blank" rel="noopener noreferrer">open</a>` : "";
+    return `<span class="st ok">Attached to your comment (${esc(c.date)}): &ldquo;${esc(c.message.slice(0, 70))}&rdquo;${link}</span>`;
+  }
   if (m.post) return `<span class="st ok">Attached to ${esc((m.post.date || "").slice(0, 10))}: ${esc(m.post.text.slice(0, 60) || "(reshare)")}</span>`;
   if (m.row) return `<span class="st">Matches Rich_Media.csv: ${esc(m.row.type)} (${esc(when(m.row.ts))}); ${/feed|post|video/i.test(m.row.type) ? "no post found at that time" : "not a post upload, so not attached"}</span>`;
   return `<span class="st">${m.ts ? "Not in Rich_Media.csv (the export may predate this upload)" : "No upload time in the file name"}</span>`;
@@ -1032,6 +1083,7 @@ async function mediaChanged(msg) {
   applyMediaToPosts(state.posts);
   const v = document.body.dataset.view;
   if (v === "media") renderMedia(); else if (v === "posts") renderPost(); else if (v === "files") renderFiles();
+  else if (v === "table" && state.table && state.table.it && /^comments.*\.csv$/i.test(state.table.it.name)) await openTable(state.table.it);
   if (msg) setStatus(msg);
 }
 
@@ -1066,6 +1118,16 @@ async function openTable(it) {
   setStatus(`Reading ${it.name}…`);
   const t = splitTable(parseRows(await it.text()));
   t.it = it; t.vertical = VERTICAL.has(baseKey(it)) && t.rows.length === 1; t.kind = "csv"; t.limit = TABLE_CAP;
+  if (/^comments.*\.csv$/i.test(it.name) && state.media.length) {         // show photos matched to comments by time
+    await ensureMediaMatch();
+    const di = t.headers.indexOf("Date"), li = t.headers.indexOf("Link");
+    if (di >= 0 && li >= 0) {
+      let any = false;
+      const names = t.rows.map(r => state.media.filter(m => m.comment && m.comment.date === r[di].trim() && m.comment.link === r[li].trim()).map(m => m.name).join(" | "));
+      if (names.some(Boolean)) { any = true; t.headers = [...t.headers, "media"]; t.rows = t.rows.map((r, i) => { const c = r.slice(); while (c.length < t.headers.length - 1) c.push(""); c.push(names[i]); return c; }); t.mediaCol = t.headers.length - 1; }
+      if (any) t.notes = (t.notes ? t.notes + "\n\n" : "") + "The media column lists photos you added, matched to the comment by upload time.";
+    }
+  }
   state.table = t;
   $("tq").value = "";
   setView("table");
@@ -1139,7 +1201,9 @@ function renderTable() {
     const on = t.sort && t.sort.col === i;
     return `<th class="sortable" data-col="${i}" aria-sort="${on ? (t.sort.dir === 1 ? "ascending" : "descending") : "none"}" title="Click to sort">${esc(h)}${on ? `<span class="arr">${t.sort.dir === 1 ? "▲" : "▼"}</span>` : ""}</th>`;
   }).join("")}</tr></thead><tbody>` +
-    shown.map(r => `<tr>${t.headers.map((_, i) => anon(r) && i === fIdx
+    shown.map(r => `<tr>${t.headers.map((_, i) => i === t.mediaCol && r[i]
+      ? `<td>${r[i].split(" | ").map(n => { const m = state.media.find(x => x.name === n); return m ? `<a href="${m.url}" target="_blank" rel="noopener noreferrer" title="${esc(m.name)}">${m.video ? esc(m.name) : `<img class="mini" src="${m.url}" alt="${esc(m.name)}">`}</a>` : esc(n); }).join(" ")}</td>`
+      : anon(r) && i === fIdx
       ? `<td class="anon" title="LinkedIn did not include this person's details">(details withheld by LinkedIn)</td>`
       : `<td title="${esc(r[i] || "")}">${esc(r[i] || "")}</td>`).join("")}</tr>`).join("") + `</tbody>`;
 }
@@ -1149,7 +1213,7 @@ function setStatus(t, isErr) { const s = $("status"); s.textContent = t; s.class
 function showMsg(t, isErr) { const m = document.getElementById("msg"); m.textContent = t; m.style.display = "block"; setStatus(t, isErr); }
 
 /* ---------- UI state ---------- */
-const state = { media: [], mediaSeq: 1, mediaRows: null, manual: new Map(), dialog: null, items: [], sourceNames: [], asOf: null, prevPeople: null, table: null, posts: [], view: [], sel: null, newestFirst: true, mediaNote: "" };
+const state = { media: [], mediaSeq: 1, mediaRows: null, comments: null, manual: new Map(), dialog: null, items: [], sourceNames: [], asOf: null, prevPeople: null, table: null, posts: [], view: [], sel: null, newestFirst: true, mediaNote: "" };
 
 function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
 function firstLine(p) { return p.commentary.split("\n")[0]; }
@@ -1346,6 +1410,12 @@ $("fbody").addEventListener("click", async e => {
   } catch (err) { reportError(err); }
 });
 $("btnPick").onclick = $("btnLoad").onclick = () => $("file").click();
+$("btnDirPick").onclick = $("btnDir").onclick = () => $("dirFile").click();
+async function loadPicked(files) {                       // folder chosen with the system picker: works in every browser
+  if (!files.length) { showMsg("That folder has no files in it.", true); return; }
+  await loadFiles(files.map(f => itemFromFile(f, f.webkitRelativePath || f.name)));
+}
+$("dirFile").onchange = e => { const files = Array.from(e.target.files); e.target.value = ""; loadPicked(files).catch(reportError); };
 $("file").onchange = e => { loadFiles(Array.from(e.target.files, f => itemFromFile(f))).catch(reportError); e.target.value = ""; };
 
 document.addEventListener("keydown", e => {
@@ -1366,7 +1436,11 @@ addEventListener("drop", e => {
   e.preventDefault(); dragDepth = 0; document.body.classList.remove("dragging");
   try {
     const snap = snapshotDrop(e.dataTransfer);          // synchronous, before any await
-    filesFromSnapshot(snap).then(loadFiles).catch(reportError);
+    setStatus("Reading what you dropped…");
+    filesFromSnapshot(snap)
+      .then(items => items.length ? loadFiles(items)
+        : showMsg(`Couldn't read that drop (${snap.diag}). Try "Choose folder…" instead.`, true))
+      .catch(reportError);
   } catch (err) { reportError(err); }
 });
 function reportError(err) { console.error(err); showMsg("Something went wrong reading that: " + (err && err.message || err), true); }
