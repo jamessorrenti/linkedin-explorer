@@ -137,3 +137,9 @@ python3 -m unittest discover -s tests
 ```
 
 The tests use synthetic data only.
+
+## License and disclaimer
+
+Released under the [MIT License](LICENSE).
+
+This is an independent project. It is not affiliated with, endorsed by, or sponsored by LinkedIn. LinkedIn is a trademark of LinkedIn Corporation. The tool only reads the data export you request from LinkedIn yourself, and never connects to LinkedIn.
